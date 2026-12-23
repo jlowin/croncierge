@@ -10,9 +10,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use an
     Run the server and leave the terminal open.
 
     ```bash
-    git clone https://github.com/jlowin/croncierge.git
-    cd croncierge
-    uv run --locked croncierge
+    uvx croncierge
     ```
 
     Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your agent’s MCP settings.
@@ -28,7 +26,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use an
       Approve the subscription when prompted. Quitting Claude Code or running `/clear` ends the subscription.
     </Accordion>
 
-    If your host launches MCP servers itself, [configure it to run `uv run --locked croncierge --stdio`](/hosting#run-with-one-host).
+    If your host launches MCP servers itself, [configure it to run `uvx croncierge --stdio`](/hosting#run-with-one-host).
   </Step>
   <Step title="Subscribe to callbacks">
     Ask the agent to subscribe first so it can receive the callback when it fires.

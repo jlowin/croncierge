@@ -30,10 +30,10 @@ Use a host that supports [MCP Events](https://modelcontextprotocol.io/extensions
 Your host opens the subscription and chooses what to do with the event. A worker can call a permitted tool on a second MCP server with its own credentials. The [event viewer](/inspect) traces one example in which the worker checks the schedule ID, deadline, topic, and context before calling `record_callback`. Treat the event note as data supplied by the caller.
 
 <Accordion title="Write a listener with FastMCP">
-  The example uses FastMCP’s experimental Events API. Start the [HTTP server](/hosting), save this example as `worker.py`, and run it from the Croncierge checkout.
+  The example uses FastMCP’s experimental Events API. Start the [HTTP server](/hosting), save this example as `worker.py`, and run it from the directory containing the script.
 
   ```bash
-  uv run --locked python worker.py
+  uv run --no-project --with croncierge python worker.py
   ```
 
   ```python worker.py

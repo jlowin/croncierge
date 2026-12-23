@@ -7,12 +7,10 @@ The smallest installation is one long-running Croncierge process and one SQLite 
 
 ## Start a server
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, clone the repository and run the server.
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, run the server.
 
 ```bash
-git clone https://github.com/jlowin/croncierge.git
-cd croncierge
-uv run --locked croncierge
+uvx croncierge
 ```
 
 Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your MCP host.
@@ -24,7 +22,7 @@ If a host can see the five tools but never responds to an alarm, check that it a
 The default database is `~/.croncierge/schedules.db`. Choose another location with `--db`. Croncierge creates the parent directory and database if needed. Keep the whole directory on a persistent volume so SQLite can manage its journal files.
 
 ```bash
-uv run --locked croncierge --db ./data/releases.db --port 8765
+uvx croncierge --db ./data/releases.db --port 8765
 ```
 
 Run one process per agenda. Croncierge holds a lock beside the database while the timer runs. A second process using the same agenda fails at startup. The operating system releases the lock when the process exits. Leave the `.lock` file in place.
@@ -45,16 +43,16 @@ Set `CRONCIERGE_TOKEN` before launching the server. With OpenSSL installed, this
 
 ```bash
 export CRONCIERGE_TOKEN="$(openssl rand -hex 32)"
-uv run --locked croncierge
+uvx croncierge
 ```
 
 Configure your MCP host to send the same token in the `Authorization: Bearer <token>` header. The CLI requires this token for an external bind such as `--host 0.0.0.0`. Terminate TLS before sending bearer credentials outside the machine. If you use a reverse proxy, allow streaming responses and long-lived requests.
 
 <Accordion title="Embed Croncierge with a FastMCP auth provider">
-  The [`create_server`](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) function accepts a [FastMCP auth provider](https://gofastmcp.com/docs/servers/auth/authentication). This example gives one trusted operator access to the shared agenda. Save it as `private_server.py`, set `CRONCIERGE_TOKEN`, and run it from the checkout.
+  The [`create_server`](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) function accepts a [FastMCP auth provider](https://gofastmcp.com/docs/servers/auth/authentication). This example gives one trusted operator access to the shared agenda. Save it as `private_server.py`, set `CRONCIERGE_TOKEN`, and start it from any directory containing the script.
 
   ```bash
-  uv run --locked python private_server.py
+  uv run --no-project --with croncierge python private_server.py
   ```
 
   ```python private_server.py
@@ -79,18 +77,14 @@ Configure your MCP host to send the same token in the `Authorization: Bearer <to
 
 ## Run with one host
 
-A desktop host can launch Croncierge over standard input and output. In hosts that read an `mcpServers` object, substitute the absolute path to your checkout. Use a separate database if you already have an HTTP server running.
+A desktop host can launch Croncierge over standard input and output. In hosts that read an `mcpServers` object, set the command to `uvx`. Use the absolute path to `uvx` if the host cannot find it. Use a separate database if you already have an HTTP server running.
 
 ```json
 {
   "mcpServers": {
     "croncierge": {
-      "command": "uv",
-      "args": [
-        "--directory", "/absolute/path/to/croncierge",
-        "run", "--locked", "croncierge", "--stdio",
-        "--db", "~/.croncierge/desktop.db"
-      ]
+      "command": "uvx",
+      "args": ["croncierge", "--stdio", "--db", "~/.croncierge/desktop.db"]
     }
   }
 }

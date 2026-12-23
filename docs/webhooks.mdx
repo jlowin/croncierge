@@ -14,7 +14,7 @@ First [protect the HTTP server](/hosting#protect-access) with `CRONCIERGE_TOKEN`
 
 ```bash
 export CRONCIERGE_WEBHOOK_KEY="$(openssl rand -base64 32 | tr '+/' '-_')"
-uv run --locked croncierge --db ./data/agenda.db --webhook-origin https://hooks.example.org
+uvx croncierge --db ./data/agenda.db --webhook-origin https://hooks.example.org
 ```
 
 Replace `https://hooks.example.org` with the receiver's actual origin. Each `--webhook-origin` authorizes an exact HTTPS host and port. Repeat the flag for more origins. Leave off paths and credentials. The receiver must resolve to a publicly routable address. FastMCP checks the destination when it connects.

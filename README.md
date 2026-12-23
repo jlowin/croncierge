@@ -30,15 +30,13 @@
 
 An MCP client can book a call using tools. To receive one, it also needs to support [MCP Events](#mcp-events). If yours doesn’t yet, [inspect a callback with the event viewer](docs/inspect.mdx).
 
-**Run locally** from the repository with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+**Run locally** with [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-git clone https://github.com/jlowin/croncierge.git
-cd croncierge
-uv run --locked croncierge
+uvx croncierge
 ```
 
-Leave Croncierge running and add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your local agent’s MCP settings. If your host launches its own server, [configure it to run `uv run --locked croncierge --stdio`](docs/hosting.mdx#run-with-one-host).
+Leave Croncierge running and add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your local agent’s MCP settings. If your host launches its own server, [configure it to run `uvx croncierge --stdio`](docs/hosting.mdx#run-with-one-host).
 
 <details>
 <summary>Connect with Claude Code</summary>
