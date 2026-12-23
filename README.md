@@ -82,7 +82,7 @@ The reviewer gets the message immediately. [Other subscribers on that topic](doc
 
 ### Get a call when a package arrives
 
-Start the server with `uv run --locked croncierge --feed fastmcp` and ask your agent to listen.
+Start the server with `uvx croncierge --feed fastmcp` and ask your agent to listen.
 
 > Subscribe to `fastmcp.released` with `level="minor"`. Tell me when a new major or minor version is available on PyPI and include the link.
 

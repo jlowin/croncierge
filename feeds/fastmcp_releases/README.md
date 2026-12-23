@@ -4,10 +4,10 @@ Ask your agent to let you know when a new version of FastMCP appears on PyPI. Th
 
 ## Run it inside Croncierge
 
-From the root of the checkout, start the server with the feed enabled.
+Start the server with the feed enabled.
 
 ```sh
-uv run --locked croncierge --feed fastmcp
+uvx croncierge --feed fastmcp
 ```
 
 Connect your agent to `http://127.0.0.1:8765/mcp` and ask it to subscribe.
@@ -20,7 +20,7 @@ Use `major` for major releases only, `minor` for minor and major releases, or `a
 
 Choose this option if you want a run for each release, a record of its publication receipt, or a place to add a step such as checking project compatibility. The [sensor](dagster_feed.py) calls the same `poll` method. Dagster keeps the cursor and launches one job per new version. The job calls the ordinary MCP `publish` tool, so listeners subscribe to `message.published` on `fastmcp-releases`. This path sends all stable releases.
 
-Start a plain server in one terminal. Leave the built-in watcher off so only the sensor checks PyPI.
+Clone the repository for the sensor code and run the following commands from the repository root. Start a plain server in one terminal. Leave the built-in watcher off so only the sensor checks PyPI.
 
 ```sh
 uv run --locked croncierge

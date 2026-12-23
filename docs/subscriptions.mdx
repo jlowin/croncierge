@@ -86,14 +86,14 @@ Messages require one exact, case-sensitive topic. Any client with access to the 
 A CI job or a webhook receiver can use the same MCP tool. Start [Croncierge](/hosting#start-a-server) and open a listener in another terminal.
 
 ```bash
-uv run --locked fastmcp experimental events watch http://127.0.0.1:8765/mcp \
+uv run --no-project --with croncierge fastmcp experimental events watch http://127.0.0.1:8765/mcp \
   message.published topic=reviews --delivery push --count 1 --json
 ```
 
 Once the listener is watching, send the message from a separate process.
 
 ```bash
-uv run --locked fastmcp call http://127.0.0.1:8765/mcp publish \
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp publish \
   --input-json '{"topic":"reviews","message":"Ready for review","context":{"branch":"fix/repeated-hour"}}' --json
 ```
 

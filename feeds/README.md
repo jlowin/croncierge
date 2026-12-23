@@ -2,9 +2,9 @@
 
 A feed watches a source once and shares the changes with every interested agent. The server operator chooses the source. Each agent can choose a different subscription.
 
-| Feed | Start it from the repository root | Subscribe to |
+| Feed | Start the server | Subscribe to |
 | --- | --- | --- |
-| [FastMCP releases](fastmcp_releases/) | `uv run --locked croncierge --feed fastmcp` | `fastmcp.released` with `level="major"`, `"minor"`, or `"all"` |
+| [FastMCP releases](fastmcp_releases/) | `uvx croncierge --feed fastmcp` | `fastmcp.released` with `level="major"`, `"minor"`, or `"all"` |
 
 The [FastMCP watcher](../src/croncierge/releases.py) ships in the Python package so it also works from an installed server. Its [Dagster example](fastmcp_releases/dagster_feed.py) uses the same watcher in a separate process and calls Croncierge over MCP.
 
