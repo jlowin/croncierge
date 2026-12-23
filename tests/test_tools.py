@@ -34,7 +34,7 @@ async def edit(client, schedule, **changes):
     return (await client.call_tool("update_schedule", args)).structured_content
 
 
-async def test_scheduler_exposes_only_five_tools(client):
+async def test_standalone_exposes_scheduling_and_publish_tools(client):
     tools = {t.name: t for t in await client.list_tools()}
     assert set(tools) == {
         "create_schedule",
@@ -42,6 +42,7 @@ async def test_scheduler_exposes_only_five_tools(client):
         "preview_schedule",
         "update_schedule",
         "cancel_schedule",
+        "publish",
     }
     for name in ("list_schedules", "preview_schedule"):
         assert tools[name].annotations.read_only_hint
@@ -58,10 +59,15 @@ async def test_scheduler_exposes_only_five_tools(client):
         "context",
     }
 
+    publish = tools["publish"].input_schema
+    assert set(publish["properties"]) == {"topic", "message", "context"}
+    assert set(publish["required"]) == {"topic", "message"}
+
 
 async def test_event_discovery_matches_the_public_subscription_contract(client):
-    [event] = await list_events(client)
-    assert event.name == EVENT == "schedule.fired"
+    events = {event.name: event for event in await list_events(client)}
+    assert set(events) == {"schedule.fired", "message.published"}
+    event = events[EVENT]
     assert set(event.delivery) == {"poll", "push"}
     assert set(event.input_schema["properties"]) == {"topic", "schedule_id"}
     assert set(event.payload_schema["properties"]) == {
@@ -72,6 +78,13 @@ async def test_event_discovery_matches_the_public_subscription_contract(client):
         "note",
         "context",
     }
+
+    message = events["message.published"]
+    assert set(message.delivery) == {"poll", "push"}
+    assert message.input_schema["required"] == ["topic"]
+    assert message.input_schema["properties"]["topic"]["type"] == "string"
+    assert set(message.input_schema["properties"]) == {"topic"}
+    assert set(message.payload_schema["properties"]) == {"topic", "message", "context"}
 
 
 async def test_preview_is_read_only_and_matches_anchored_creation(client):

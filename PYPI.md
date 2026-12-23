@@ -2,7 +2,7 @@
 
 **Wake-up calls for agents.**
 
-Croncierge is a [FastMCP](https://gofastmcp.com/docs/servers/events) server for one-time and recurring callbacks. Agents use MCP tools to manage schedules and [MCP Events](https://modelcontextprotocol.io/extensions/events/overview) to receive them.
+Croncierge is an MCP-native event broker built with [FastMCP](https://gofastmcp.com/docs/servers/events). Agents and services use MCP tools to schedule callbacks and publish messages. Receiving hosts subscribe to callbacks, messages, and feeds through [MCP Events](https://modelcontextprotocol.io/extensions/events/overview).
 
 ## Run the server
 
@@ -16,16 +16,20 @@ Leave the server running and connect your agent to `http://127.0.0.1:8765/mcp` o
 
 If your MCP client starts its own server over stdio, set the command to `uvx` and the arguments to `croncierge` and `--stdio`. The timer runs while that process is alive.
 
-## Receive a callback
+## Book a callback
 
-Ask an agent that supports MCP Events to subscribe.
+Ask an agent that supports MCP Events to subscribe and schedule a check.
 
-> Subscribe to Croncierge’s `schedule.fired` event on the `releases` topic. When a callback arrives, look up the package in its context on PyPI. Send me the latest version and a link to the release.
+> Subscribe to `schedule.fired` on the `meetings` topic. Book a callback on that topic for every weekday at 8:30 AM New York time. When it arrives, check my calendar and flag any meetings that overlap.
 
-Once it confirms the subscription, book the callback.
+The receiving agent needs calendar access. Croncierge keeps the schedule and sends the event. Leave a push listener open or use a host with a renewable webhook subscription.
 
-> Book a callback in one minute on the `releases` topic. Save `fastmcp` as the package in the context and leave the note “Check the FastMCP release on PyPI.” Show me the schedule ID.
+## Send a message
 
-You get a schedule ID now. In a minute, compare the agent’s answer with [FastMCP on PyPI](https://pypi.org/project/fastmcp/). If the agent has no web access, ask it to show the note and match the event’s schedule ID to the receipt. The receiving agent chooses what to do with the callback. Keep secrets out of notes and context.
+Have a reviewer subscribe to `message.published` with `{"topic":"reviews"}`. An agent editing code can call `publish` on `reviews` with a summary and branch name as soon as the change is ready. All clients share the same server and can subscribe to any topic. Keep secrets out of payloads.
 
-See [the project](https://github.com/jlowin/croncierge) for scheduling rules, authentication, and webhook setup. For managed hosting, see the [Croncierge.ai manual](https://croncierge.ai/manual).
+## Follow a release feed
+
+Start the server with `uvx croncierge --feed fastmcp`. Croncierge records existing versions on PyPI, then checks every five minutes. Ask your agent to subscribe to `fastmcp.released` with `level="minor"` for new major and minor versions. Use `"all"` to include patch releases.
+
+To connect a new source, implement [`Feed` or `MCPFeed`](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx). See [the project](https://github.com/jlowin/croncierge) for scheduling rules, authentication, and webhook setup. For managed scheduling, see the [Croncierge.ai manual](https://croncierge.ai/manual).

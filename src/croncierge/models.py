@@ -8,12 +8,12 @@ from typing import Annotated
 from uuid import uuid4
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
     JsonValue,
-    field_validator,
 )
 
 from .timing import Rule, instant, resolve, zone
@@ -23,7 +23,15 @@ Topic = Annotated[
 ]
 Name = Annotated[str, Field(min_length=1, max_length=160)]
 Note = Annotated[str, Field(max_length=4096)]
-Context = dict[str, JsonValue]
+
+
+def _check_size(data: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    if len(json.dumps(data, allow_nan=False, ensure_ascii=False).encode()) > 16384:
+        raise ValueError("Keep context under 16 KiB.")
+    return data
+
+
+Context = Annotated[dict[str, JsonValue], AfterValidator(_check_size)]
 
 
 class Schedule(BaseModel):
@@ -37,13 +45,6 @@ class Schedule(BaseModel):
     rule: Rule
     next_at: AwareDatetime
     paused: bool = False
-
-    @field_validator("context")
-    @classmethod
-    def check_size(cls, data: Context) -> Context:
-        if len(json.dumps(data, allow_nan=False, ensure_ascii=False).encode()) > 16384:
-            raise ValueError("Keep context under 16 KiB.")
-        return data
 
     @classmethod
     def from_record(cls, schedule_id: str, body: str) -> Schedule:

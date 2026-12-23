@@ -54,6 +54,10 @@ class SQLiteBook:
                     body TEXT NOT NULL,
                     quarantined_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS feed_positions (
+                    name TEXT PRIMARY KEY,
+                    position TEXT NOT NULL
+                );
             """)
 
     @contextmanager
@@ -107,6 +111,21 @@ class SQLiteBook:
         with self._transaction(write=True) as db:
             self._save(db, schedule, create=True)
         return schedule
+
+    def feed_position(self, name: str) -> str | None:
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT position FROM feed_positions WHERE name=?", (name,)
+            ).fetchone()
+            return row[0] if row else None
+
+    def save_feed_position(self, name: str, position: str) -> None:
+        with self._transaction(write=True) as db:
+            db.execute(
+                """INSERT INTO feed_positions(name,position) VALUES(?,?)
+                ON CONFLICT(name) DO UPDATE SET position=excluded.position""",
+                (name, position),
+            )
 
     def list_schedules(
         self,

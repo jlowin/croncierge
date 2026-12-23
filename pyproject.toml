@@ -1,13 +1,15 @@
 [project]
 name = "croncierge"
 version = "0.1.0"
-description = "Schedule one-time and recurring callbacks over MCP Events."
+description = "Scheduled callbacks, topic messages, and feeds over MCP Events."
 readme = "PYPI.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastmcp[events]==4.2.11",
+    "httpx2>=2.18,<3",
+    "packaging>=24.2",
     "cronsim>=2.9,<3",
     "pydantic>=2.12,<3",
     "tzdata>=2025.2",

@@ -77,8 +77,10 @@ async def test_cli_loads_webhook_settings_and_defaults_to_loopback(
             url + "/mcp", auth="operator", extensions=[EventsClientExtension()]
         ) as host,
     ):
-        [event] = await list_events(host)
-        assert set(event.delivery) == {"webhook", "push", "poll"}
+        events = {event.name: event for event in await list_events(host)}
+        assert set(events) == {EVENT, "message.published"}
+        for event in events.values():
+            assert set(event.delivery) == {"webhook", "push", "poll"}
 
 
 async def test_http_worker_receives_the_callers_data_after_disconnect(

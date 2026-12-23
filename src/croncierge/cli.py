@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
+from .releases import fastmcp_releases
 from .server import create_server
 from .webhooks import AllowedWebhooks, encrypted_store
 
@@ -60,7 +61,7 @@ def _dev(parser: argparse.ArgumentParser, target: str, flags: list[str]) -> None
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="croncierge",
-        description="Schedule callbacks over MCP Events. Start the HTTP server by default.",
+        description="Scheduled callbacks and messages over MCP Events. Start the HTTP server by default.",
         allow_abbrev=False,
     )
     commands = parser.add_subparsers(
@@ -94,6 +95,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--webhook-origin", action="append", help="Allow an exact HTTPS callback origin"
+    )
+    parser.add_argument(
+        "--feed", choices=["fastmcp"], help="Watch FastMCP releases on PyPI"
     )
     args = parser.parse_args()
     if args.command == "dev":
@@ -133,7 +137,8 @@ def main() -> None:
         hooks = AllowedWebhooks(
             args.webhook_origin, store=encrypted_store(directory, key)
         )
-    server = create_server(args.db, auth=auth, webhooks=hooks)
+    feeds = [fastmcp_releases] if args.feed == "fastmcp" else []
+    server = create_server(args.db, auth=auth, webhooks=hooks, feeds=feeds)
     with suppress(KeyboardInterrupt):
         if args.stdio:
             server.run(transport="stdio", show_banner=False)

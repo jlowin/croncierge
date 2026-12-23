@@ -1,10 +1,10 @@
 ---
-title: "Scheduling tools"
+title: "MCP tools"
 sidebarTitle: "Tools"
-description: "Inputs, return values, and lifecycle rules for the five tools on a standalone Croncierge server."
+description: "Schedule a callback, manage an existing schedule, or publish a message to a topic."
 ---
 
-Use [`preview_schedule`](#preview_schedule) to check a time, [`create_schedule`](#create_schedule) to save it, and [`list_schedules`](#list_schedules) to look it up later. You can [change](#update_schedule) or [cancel](#cancel_schedule) a saved schedule by ID.
+Use [`preview_schedule`](#preview_schedule) to check a time, [`create_schedule`](#create_schedule) to save it, and [`list_schedules`](#list_schedules) to look it up later. You can [change](#update_schedule) or [cancel](#cancel_schedule) a saved schedule by ID. Use [`publish`](#publish) to send a message immediately.
 
 The examples show MCP tool arguments. In a FastMCP client, use `await client.call_tool(name, arguments)`. The `structured_content` of a receipt is an object. For a list or a boolean, read `structured_content["result"]`.
 
@@ -100,3 +100,19 @@ Pass the required `schedule_id`. Returns `true` if the schedule was removed and 
   "schedule_id": "2748518fe4c142388b1c9ae402c4c14b"
 }
 ```
+
+## publish
+
+Send a [message](/reference/event#message-published) to every client subscribed to `message.published` on the exact `topic`. Subscribe first. This call works even if no one is listening.
+
+```json publish
+{
+  "topic": "reviews",
+  "message": "The daylight saving change is ready for review.",
+  "context": {"branch": "fix/repeated-hour"}
+}
+```
+
+`topic` follows the same naming rules as schedule topics. `message` must contain at least one non-whitespace character and can be up to 4,096 characters long. `context` is an optional JSON object of up to 16 KiB. It defaults to `{}`.
+
+The receipt contains `event_id`, `topic`, and `published_at`. It confirms that Croncierge accepted the message. Only the receiving host can confirm that it acted on it. Each call generates a new event ID, including a repeated call with the same arguments.

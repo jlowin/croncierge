@@ -1,15 +1,15 @@
 ---
 title: "Subscriptions"
-description: "Connect a worker that receives callbacks from one schedule, a whole topic, or the entire agenda."
+description: "Receive scheduled callbacks and immediate messages from other agents."
 ---
 
 A schedule can outlive the agent that created it. For the callback to start new work, a host must be ready to receive [`schedule.fired`](/reference/event). Creating a schedule and subscribing to events are separate MCP operations.
 
-In the [quickstart](/quickstart), the receiving agent subscribes to `releases` before anyone creates a schedule. It can keep that subscription open to receive later callbacks on the same topic.
+An agent can also send a [message](#receive-a-message) directly to other agents. Both kinds of event use the same MCP subscription protocol.
 
 ## Choose a filter
 
-The event name is always `schedule.fired`. The subscription arguments control which occurrences the client sees.
+For `schedule.fired`, the subscription arguments control which occurrences the client sees.
 
 | What to receive | Arguments |
 | --- | --- |
@@ -67,6 +67,38 @@ Your host opens the subscription and chooses what to do with the event. A worker
   Iterating over the stream opens the subscription. Use a second MCP client to schedule a callback on the `releases` topic.
 </Accordion>
 
+## Receive a message
+
+Connect two agents to the same HTTP server. Ask the reviewing agent first.
+
+> Subscribe to `message.published` on the `reviews` topic. When a message arrives, show me the branch and the message. Wait for my approval before checking out any code.
+
+When the reviewer confirms the subscription, ask the authoring agent to send a message.
+
+> Use Croncierge's `publish` tool on `reviews`. Say what changed and put the current branch name in `context.branch`.
+
+Every matching subscriber gets a copy. You can compare the sender's `event_id` with the reviewer's `eventId`. A subscription to `schedule.fired` on `reviews` stays quiet.
+
+Messages require one exact, case-sensitive topic. Any client with access to the standalone server can publish or subscribe to any topic. Give separate groups separate servers if they should not see each other's messages.
+
+## Publish from a service
+
+A CI job or a webhook receiver can use the same MCP tool. Start [Croncierge](/hosting#start-a-server) and open a listener in another terminal.
+
+```bash
+uv run --locked fastmcp experimental events watch http://127.0.0.1:8765/mcp \
+  message.published topic=reviews --delivery push --count 1 --json
+```
+
+Once the listener is watching, send the message from a separate process.
+
+```bash
+uv run --locked fastmcp call http://127.0.0.1:8765/mcp publish \
+  --input-json '{"topic":"reviews","message":"Ready for review","context":{"branch":"fix/repeated-hour"}}' --json
+```
+
+Compare `structured_content.event_id` on the publisher with `eventId` in the listener. They identify the same message. If your service receives webhooks, verify the signature and select the fields that are safe to share before publishing.
+
 ## Choose a delivery method
 
 | Method | Who needs to stay available? |
@@ -81,7 +113,7 @@ Croncierge's timer runs independently in all three cases. A disconnected laptop 
 
 A fresh subscription starts at the current position. To resume a stream, keep its opaque `cursor` with the event name and filters, then have your client send it when resubscribing. The [FastMCP client API](https://gofastmcp.com/docs/servers/events) accepts it in `subscribe_events`. Store progress after processing a callback. A cursor can point to an earlier position, so use [`eventId`](/reference/event#duplicates-and-gaps) to recognize a repeated firing.
 
-The standalone server keeps the latest 1,000 events in memory across all topics. A restart clears this buffer. If `stream.truncated` becomes true, the server could not provide the entire requested range. For a release check, look up the package directly before continuing.
+The standalone server keeps the latest 1,000 events of each type in memory across all topics. A restart clears these buffers. If `stream.truncated` becomes true, the server could not provide the entire requested range. For a release check, look up the package directly before continuing.
 
 <Note>
   Scheduled deadlines and event delivery have different lifetimes. After downtime, Croncierge fires each overdue schedule once. A host that connects afterward needs a valid cursor to request events that are still in the buffer.

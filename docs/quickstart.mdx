@@ -31,21 +31,21 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use an
   <Step title="Subscribe to callbacks">
     Ask the agent to subscribe first so it can receive the callback when it fires.
 
-    > Subscribe to Croncierge’s `schedule.fired` event on the `releases` topic. When a callback arrives, look up the package in its context on PyPI. Send me the latest version and a link to the release.
+    > Subscribe to Croncierge’s `schedule.fired` event on the `meetings` topic. When a callback arrives, show me the note and check my calendar for conflicts in the next four hours.
 
     Keep the subscribing session open for this exercise.
   </Step>
   <Step title="Book a callback">
     Once the agent confirms the subscription, ask it to create a one-time schedule.
 
-    > Book a callback in one minute on the `releases` topic. Save `fastmcp` as the package in the context and leave the note “Check the FastMCP release on PyPI.” Show me the schedule ID.
+    > Book a callback in one minute on `meetings` with the note “I need 30 minutes to prepare for the design review.” Show me the schedule ID.
 
-    You get a schedule ID now. In a minute, compare the agent’s answer with [FastMCP on PyPI](https://pypi.org/project/fastmcp/). If the agent has no web access, ask it to show the note and match the event’s schedule ID to the receipt.
+    You get a schedule ID now. In a minute, the agent receives the note and can check for conflicts if it has calendar access. Compare the schedule ID in the event with the one on the receipt.
   </Step>
 </Steps>
 
 ## Use two agents
 
-With the HTTP server still running, connect a second agent to the same URL and ask it to book another callback on `releases`. Once that agent has the receipt, close it. The first agent’s subscription remains open and receives the event.
+With the HTTP server still running, connect a second agent to the same URL and ask it to book another callback on `meetings`. Once that agent has the receipt, close it. The first agent’s subscription remains open and receives the event.
 
-Croncierge uses MCP tools for scheduling and [MCP Events](/subscriptions) for callbacks. It passes the package name to the receiving agent, which makes the PyPI lookup. If your host only supports tools, you can still manage schedules. You can [watch a callback arrive](/inspect) with the included FastMCP worker.
+Try a [topic message](/subscriptions#receive-a-message) next. A sending agent can publish as soon as it finishes a task. If your host only supports tools, you can still manage schedules and send messages. You can [watch a callback arrive](/inspect) with the included FastMCP worker.

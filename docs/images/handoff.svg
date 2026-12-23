@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="704" height="292" viewBox="0 0 704 292" role="img" aria-labelledby="title desc">
   <title id="title">A callback between two clients</title>
-  <desc id="desc">A worker subscribes to releases. At 09:00 the caller schedules a FastMCP release check and exits. At 09:01 the worker receives the event from Croncierge.</desc>
+  <desc id="desc">A worker subscribes to releases. At 08:00 the caller schedules a version check and exits. At 09:00 the worker receives the event from Croncierge.</desc>
   <style>
     svg { --ink: #1c2347; --soft: #5d6483; --line: #aeb6d5; --blue: #1f55d6; --paper: #f5f7ff; }
     @media (prefers-color-scheme: dark) {
@@ -30,11 +30,11 @@
     <circle cx="110" cy="160" r="6"/>
   </g>
   <text x="487" y="91">Subscribe</text>
-  <text x="234" y="145">Check FastMCP in 1m</text>
+  <text x="234" y="145">Check PyPI at 09:00</text>
   <text x="110" y="217">Caller exits</text>
   <g class="code">
-    <text x="53" y="166">09:00</text>
-    <text x="53" y="252">09:01</text>
+    <text x="53" y="166">08:00</text>
+    <text x="53" y="252">09:00</text>
     <text x="487" y="230">schedule.fired</text>
   </g>
   <path d="M102 246H336" stroke="var(--line)" stroke-width="2" stroke-dasharray="3 6"/>

@@ -3,7 +3,7 @@
   "theme": "almond",
   "version": 2,
   "name": "Croncierge",
-  "description": "Schedule one-time and recurring callbacks over MCP Events.",
+  "description": "Scheduled callbacks, topic messages, and feeds over MCP Events.",
   "colors": {
     "primary": "#1F55D6",
     "light": "#8FB6FF",
@@ -26,7 +26,8 @@
         "icon": "clock",
         "pages": [
           "schedules",
-          "subscriptions"
+          "subscriptions",
+          "feeds"
         ]
       },
       {

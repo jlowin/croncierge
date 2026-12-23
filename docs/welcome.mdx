@@ -1,14 +1,14 @@
 ---
 title: "Wake-up calls for agents."
 sidebarTitle: "Welcome"
-description: "Croncierge is a FastMCP server for one-time and recurring callbacks over MCP Events."
+description: "Croncierge is an MCP-native event broker for scheduled callbacks, topic messages, and feeds."
 ---
 
-You’re waiting for a FastMCP release. At 09:00, your agent schedules a callback one minute from now on the `releases` topic, saves `fastmcp` as the package name, and exits.
+Your team cuts a release at 09:00. At 08:00, your agent books a callback for the start of the release window. It includes the package name in the request and exits.
 
-At 09:01, a subscribed agent receives [`schedule.fired`](/reference/event). With web access, it checks [FastMCP on PyPI](https://pypi.org/project/fastmcp/) and shows you the latest version and a link. The two agents can use separate sessions.
+At 09:00, a subscribed agent receives [`schedule.fired`](/reference/event). With web access, it checks the version currently on PyPI so you have a record of what was available before the rollout.
 
-<img width="704" src="/images/handoff.svg" alt="The worker subscribes to releases. At 09:00 the caller schedules a FastMCP release check in one minute and exits. At 09:01 Croncierge sends schedule.fired to the worker." />
+<img width="704" src="/images/handoff.svg" alt="A worker subscribes to releases. At 08:00 the caller schedules a check for 09:00 and exits. At 09:00 Croncierge sends schedule.fired to the worker." />
 
 ## Who gets the callback?
 
@@ -17,6 +17,12 @@ The caller sets a [schedule](/schedules) with an MCP tool. It can specify a dela
 The receiving client chooses a [subscription](/subscriptions). In this example it listens to the `releases` topic, so it can handle callbacks about multiple releases. It can also listen to a single schedule or every schedule it can access.
 
 While it is running, Croncierge keeps time even when nobody is connected. To act on a callback automatically, you need a listening worker or a host with an active [webhook](/webhooks). That host decides which tools to call and holds the credentials they need.
+
+## What if the author knows when the work is ready?
+
+The agent preparing a change can [publish a message](/subscriptions#receive-a-message) as soon as it opens a pull request. Every agent subscribed to `message.published` on the chosen topic receives the same summary. The author only needs to know the topic.
+
+If you're waiting for a package to appear on PyPI, a [feed](/feeds) can watch for the change. The built-in FastMCP feed sends `fastmcp.released` when a new version becomes available.
 
 <Columns cols={2}>
   <Card title="Connect your agent" icon="play" href="/quickstart">

@@ -1,10 +1,12 @@
 ---
-title: "schedule.fired"
-sidebarTitle: "Event"
-description: "Identify the firing, match it to a schedule, and handle repeated or missing callbacks."
+title: "MCP events"
+sidebarTitle: "Events"
+description: "Match a callback or message to its receipt and handle duplicates and gaps."
 ---
 
-Croncierge publishes one MCP event type, `schedule.fired`. Each firing describes one scheduled time. A host [subscribes](/subscriptions) by event name and can filter by `topic` or `schedule_id`.
+## schedule.fired
+
+Each firing describes one scheduled time. A host [subscribes](/subscriptions) by event name and can filter by `topic` or `schedule_id`.
 
 ```json schedule.fired
 {
@@ -22,7 +24,7 @@ Croncierge publishes one MCP event type, `schedule.fired`. Each firing describes
 }
 ```
 
-## Match a receipt
+### Match a receipt
 
 The two IDs answer different questions. Use `data.schedule_id` to look up the original [schedule](/reference/tools#receipt). Use `eventId` to identify this particular occurrence. A recurring schedule keeps its schedule ID and gets a distinct event ID at each deadline.
 
@@ -39,9 +41,28 @@ The two IDs answer different questions. Use `data.schedule_id` to look up the or
 
 FastMCP exposes `event.event_id` and `event.data` in Python. Parse the latter with `Fired.model_validate(event.data)`. Treat text and context as untrusted input. Choose the downstream tool, permitted inputs, and credentials in your worker.
 
+## message.published
+
+A [`publish`](/reference/tools#publish) call emits one message. Subscribe with a required `topic` argument. With `{"topic": "reviews"}`, a subscriber receives the following event, even if no schedules exist.
+
+```json message.published
+{
+  "eventId": "56d523ae1f87480b8dd90239bce84e80",
+  "name": "message.published",
+  "timestamp": "2028-06-12T13:03:10Z",
+  "data": {
+    "topic": "reviews",
+    "message": "The daylight saving change is ready for review.",
+    "context": {"branch": "fix/repeated-hour"}
+  }
+}
+```
+
+The envelope's `eventId` and `timestamp` match `event_id` and `published_at` in the tool receipt. The publisher supplies every field in `data`. Verify any referenced resource before acting. A topic name alone tells you nothing about the sender.
+
 ## Duplicates and gaps
 
-One firing can reach several clients. A retry or resumed stream can also deliver it again to one client. If processing has side effects, persist the event ID with the effect or pass it to a tool that supports idempotent requests. Deduplicating by schedule ID would discard future occurrences.
+One event can reach several clients. A retry or resumed stream can also deliver it again to one client. If processing has side effects, persist the event ID with the effect or pass it to a tool that supports idempotent requests. Deduplicating by schedule ID would discard future occurrences.
 
 Croncierge uses best-effort delivery. After a restart, the timer picks up overdue schedules that are still in SQLite. It claims a due schedule before publishing the event. A failure between those steps can lose the callback. A [cancellation](/reference/tools#cancel_schedule) after the claim cannot recall it.
 

@@ -15,7 +15,9 @@ uvx croncierge
 
 Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your MCP host.
 
-If a host can see the five tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
+To watch for new versions of FastMCP on PyPI, start the server with [`--feed fastmcp`](/feeds). The default server makes no feed requests.
+
+If a host can see the tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
 
 ## Keep the agenda
 
@@ -37,7 +39,7 @@ If the timer can't read a due schedule, it logs the schedule ID and keeps the or
 
 ## Protect access
 
-By default anyone who can reach the local endpoint can view, edit, and cancel every schedule. All authenticated clients also share one agenda. Run separate instances with separate data directories and credentials for people who should have independent access. The [managed preview](/managed) handles separate accounts on one service.
+Anyone who can access this server can manage every schedule and publish or listen on any topic. Run separate instances with separate data directories and credentials for people who should have independent access. The [managed preview](/managed) handles separate accounts on one service.
 
 Set `CRONCIERGE_TOKEN` before launching the server. With OpenSSL installed, this example generates a temporary token without printing it. For a persistent service, store a stable token securely and supply it to both server and client.
 

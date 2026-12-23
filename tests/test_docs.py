@@ -4,18 +4,26 @@ import asyncio
 import json
 import re
 import runpy
+import shlex
 import sys
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
 from fastmcp import Client
-from fastmcp_events import EventOccurrence, new_webhook_secret
+from fastmcp_events import (
+    EventOccurrence,
+    EventsClientExtension,
+    new_webhook_secret,
+    poll_events_mcp,
+    subscribe_events,
+)
 from support import serve
 
 from croncierge import EVENT, AllowedWebhooks, Fired, Schedule, create_server
+from croncierge.store import SQLiteBook
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -65,6 +73,30 @@ async def test_tool_reference_examples_work_through_mcp(tmp_path):
         assert removed.structured_content["result"] is True
 
 
+async def test_message_reference_examples_work_through_mcp(tmp_path):
+    name = "message.published"
+    request = dict(arguments("reference/tools.mdx"))["publish"]
+    documented = EventOccurrence.model_validate(
+        dict(arguments("reference/event.mdx"))[name]
+    )
+    assert documented.name == name
+    async with Client(
+        create_server(tmp_path / "agenda.db"), extensions=[EventsClientExtension()]
+    ) as client:
+        filters = {"topic": request["topic"]}
+        cursor = (await poll_events_mcp(client, name, filters)).cursor
+        result = await client.call_tool("publish", request)
+        [event] = (await poll_events_mcp(client, name, filters, cursor=cursor)).events
+    receipt = result.structured_content
+    assert receipt["event_id"] == event.event_id
+    assert receipt["topic"] == request["topic"]
+    assert datetime.fromisoformat(receipt["published_at"]) == datetime.fromisoformat(
+        event.timestamp
+    )
+    assert event.name == name
+    assert event.data == documented.data
+
+
 def test_calendar_examples_use_the_dates_and_cadence_in_the_guide():
     now = datetime(2028, 6, 12, 12, tzinfo=UTC)
     schedules = []
@@ -83,7 +115,8 @@ def test_calendar_examples_use_the_dates_and_cadence_in_the_guide():
 
 
 def test_documented_event_matches_the_documented_request():
-    [(name, raw)] = arguments("reference/event.mdx")
+    name = EVENT
+    raw = dict(arguments("reference/event.mdx"))[name]
     event = EventOccurrence.model_validate(raw)
     assert name == event.name == EVENT
     request = dict(arguments("reference/tools.mdx"))["create_schedule"]
@@ -204,3 +237,94 @@ async def test_webhook_receiver_and_subscription_examples(
             schedule = Schedule.model_validate(result.structured_content["schedule"])
             while Fired.from_schedule(schedule).event_id not in capsys.readouterr().out:
                 await asyncio.sleep(0.05)
+
+
+async def test_wheels_guide_emits_a_new_build_after_its_baseline(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "existing-1.0-py3-none-any.whl").write_bytes(b"existing")
+    server = example(tmp_path, "feeds.mdx", "wheels.py")["server"]
+    book = SQLiteBook(tmp_path / "wheels.db")
+
+    async with (
+        Client(server, extensions=[EventsClientExtension()]) as client,
+        asyncio.timeout(10),
+    ):
+        subscription = subscribe_events(
+            client, "message.published", {"topic": "builds"}, delivery="push"
+        )
+        async with (
+            aclosing(aiter(subscription)) as stream,
+            asyncio.TaskGroup() as tasks,
+        ):
+            incoming = tasks.create_task(anext(stream))
+            while (
+                subscription.cursor is None
+                or book.feed_position("local-wheels") is None
+            ):
+                assert not incoming.done()
+                await asyncio.sleep(0.01)
+
+            wheel = dist / "example-1.0-py3-none-any.whl"
+            wheel.write_bytes(b"new build")
+            event = await incoming
+            assert event.data == {
+                "topic": "builds",
+                "message": "Wheel updated",
+                "context": {"file": wheel.name},
+            }
+            assert (
+                event.event_id
+                == f"local-wheels:{wheel.name}:{wheel.stat().st_mtime_ns}"
+            )
+
+
+async def test_reviews_guide_forwards_only_the_branch_of_passing_builds(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    command = next(
+        body for _, body in blocks(DOCS / "feeds.mdx", "bash") if "--input-json" in body
+    )
+    args = shlex.split(command)
+    report = json.loads(args[args.index("--input-json") + 1])
+    upstream = create_server(tmp_path / "upstream.db")
+    book = SQLiteBook(tmp_path / "reviews.db")
+    async with serve(upstream.http_app()) as (base, _), asyncio.timeout(10):
+        url = f"{base}/mcp"
+        relay = example(
+            tmp_path, "feeds.mdx", "reviews.py", **{"http://127.0.0.1:8765/mcp": url}
+        )["server"]
+        async with (
+            Client(url) as publisher,
+            Client(relay, extensions=[EventsClientExtension()]) as reviewer,
+        ):
+            subscription = subscribe_events(
+                reviewer, "message.published", {"topic": "reviews"}, delivery="push"
+            )
+            async with (
+                aclosing(aiter(subscription)) as stream,
+                asyncio.TaskGroup() as tasks,
+            ):
+                incoming = tasks.create_task(anext(stream))
+                while subscription.cursor is None:
+                    assert not incoming.done()
+                    await asyncio.sleep(0.01)
+                failed = {
+                    **report,
+                    "context": {**report["context"], "status": "failed"},
+                }
+                # A skipped event still checkpoints the relay, proving its upstream
+                # stream is active before the documented successful build is sent.
+                while book.feed_position("passed-builds") is None:
+                    await publisher.call_tool("publish", failed)
+                    await asyncio.sleep(0.05)
+                assert not incoming.done()
+
+                await publisher.call_tool("publish", report)
+                assert (await incoming).data == {
+                    "topic": "reviews",
+                    "message": "Checks passed",
+                    "context": {"branch": report["context"]["branch"]},
+                }
