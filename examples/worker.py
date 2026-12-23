@@ -1,4 +1,4 @@
-"""The host owns the subscription, checks the callback and selects a fixed tool."""
+"""An agent that sets its own alarms, sleeps, and answers schedule.fired events."""
 
 import asyncio
 import json
@@ -17,10 +17,11 @@ from fastmcp_events import EventsClientExtension, list_events, subscribe_events
 from croncierge import EVENT, Fired, Schedule
 
 logger = logging.getLogger(__name__)
+NAMES = {"wake": "Wake-up call", "ping": "Ping", "handoff": "Handoff"}
 
 
-async def schedule(url: str, request: dict, report: Callable) -> Schedule:
-    """The scheduling client runs in a separate interpreter, with no inbox access."""
+async def hand_off(url: str, request: dict, report: Callable) -> Schedule:
+    """Let a separate process set the alarm and exit, with no access to the inbox."""
     child = await asyncio.create_subprocess_exec(
         sys.executable,
         str(Path(__file__).with_name("caller.py")),
@@ -29,7 +30,13 @@ async def schedule(url: str, request: dict, report: Callable) -> Schedule:
         stdout=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
-    report("caller", pid=child.pid, tool="create_schedule", request=request)
+    report(
+        "caller",
+        kind="handoff",
+        pid=child.pid,
+        tool="create_schedule",
+        request=request,
+    )
     try:
         output, _ = await child.communicate(json.dumps(request).encode())
     finally:
@@ -42,11 +49,17 @@ async def schedule(url: str, request: dict, report: Callable) -> Schedule:
         )
     receipt = json.loads(output)
     saved = Schedule.model_validate(receipt["schedule"])
-    report("exit", pid=child.pid, code=child.returncode, receipt=receipt)
+    report(
+        "exit",
+        kind="handoff",
+        pid=child.pid,
+        code=child.returncode,
+        receipt=receipt,
+    )
     return saved
 
 
-class Worker:
+class Agent:
     """Observe only this demo session, even on a server with other schedules."""
 
     def __init__(
@@ -72,12 +85,12 @@ class Worker:
         return result.structured_content
 
     async def create(self, kind: str, note: str, seconds: int):
-        """Run one disposable caller. Its response is our expected callback."""
+        """Set an alarm. The receipt tells the agent which callback to expect."""
         if kind in self.active:
             raise Conflict("This schedule is already active.")
         repeating = kind == "ping"
         request = {
-            "name": "Ping" if repeating else "Wake-up call",
+            "name": NAMES[kind],
             "topic": self.topic,
             "when": f"every {self.ping_seconds}s" if repeating else f"in {seconds}s",
             "note": note,
@@ -89,7 +102,18 @@ class Worker:
             request["until"] = (
                 datetime.now(UTC) + timedelta(seconds=duration)
             ).isoformat()
-        item = await schedule(self.url, request, self.report)
+        if kind == "handoff":
+            item = await hand_off(self.url, request, self.report)
+        else:
+            receipt = await self._call("create_schedule", request)
+            item = Schedule.model_validate(receipt["schedule"])
+            self.report(
+                "scheduled",
+                kind=kind,
+                tool="create_schedule",
+                request=request,
+                receipt=receipt,
+            )
         if (
             any(
                 getattr(item, key) != request[key]
@@ -98,7 +122,7 @@ class Worker:
             or item.rule.recurring != repeating
         ):
             raise RuntimeError("The scheduler returned an unexpected receipt.")
-        if item.next_at <= datetime.now(UTC):
+        if kind == "handoff" and item.next_at <= datetime.now(UTC):
             await self.client.call_tool("cancel_schedule", {"schedule_id": item.id})
             raise RuntimeError(
                 "The deadline passed before caller exit. Try a longer delay."
@@ -106,6 +130,11 @@ class Worker:
         self.active[kind] = item
         if repeating:
             self.pings = 0
+        elif kind == "wake":
+            # The agent has nothing left to run. Only its subscription stays open.
+            self.report(
+                "asleep", kind=kind, schedule_id=item.id, until=item.next_at.isoformat()
+            )
 
     async def change(self, kind: str, action: str, schedule_id: str):
         item = self.active.get(kind)
@@ -196,7 +225,11 @@ class Worker:
             else:
                 del self.active[kind]
             self.report(
-                "next", tool="list_schedules", request=params, schedules=schedules
+                "next",
+                kind=kind,
+                tool="list_schedules",
+                request=params,
+                schedules=schedules,
             )
         else:
             del self.active[kind]
@@ -247,7 +280,7 @@ class Conflict(Exception):
 async def connected(
     url: str, inbox: str, inbox_token: str, directory: Path, report: Callable
 ):
-    """Keep one push stream open for both kinds of schedule."""
+    """Keep one push stream open for every kind of schedule."""
     async with (
         Client(
             url,
@@ -275,17 +308,17 @@ async def connected(
             ],
             tools=tools,
         )
-        worker = Worker(client, sink, url, directory, report)
+        agent = Agent(client, sink, url, directory, report)
         if any(tool.name == "get_account" for tool in await client.list_tools()):
-            account = await worker._call("get_account", {})
-            worker.ping_seconds = max(
-                worker.ping_seconds, account["plan"]["minimum_seconds"]
+            account = await agent._call("get_account", {})
+            agent.ping_seconds = max(
+                agent.ping_seconds, account["plan"]["minimum_seconds"]
             )
             report("account", tool="get_account", plan=account["plan"])
         subscription = subscribe_events(
-            client, EVENT, {"topic": worker.topic}, delivery="push"
+            client, EVENT, {"topic": agent.topic}, delivery="push"
         )
-        listener = asyncio.create_task(worker.listen(subscription))
+        listener = asyncio.create_task(agent.listen(subscription))
         try:
             async with asyncio.timeout(25):
                 while subscription.cursor is None:
@@ -294,7 +327,7 @@ async def connected(
                     await asyncio.sleep(0.01)
             report(
                 "listening",
-                topic=worker.topic,
+                topic=agent.topic,
                 cursor=subscription.cursor,
                 delivery="push",
                 event=EVENT,
@@ -302,14 +335,14 @@ async def connected(
 
             def done(task):
                 if not task.cancelled() and (error := task.exception()):
-                    worker.disconnected = True
+                    agent.disconnected = True
                     report("failed", reason=str(error) or type(error).__name__)
-                    worker.delivered.set()
+                    agent.delivered.set()
 
             listener.add_done_callback(done)
-            yield worker
+            yield agent
         finally:
             listener.cancel()
             # Listener failures were already reported via done() or during setup.
             await asyncio.gather(listener, return_exceptions=True)
-            await worker.close()
+            await agent.close()

@@ -37,13 +37,13 @@ cd croncierge
 uv run --locked croncierge dev demo
 ```
 
-Add a note and choose **Wake me in 8s**. The caller exits. Eight seconds later, a worker receives `schedule.fired` and calls `record_callback` on a second MCP server. Use **Copy receipt path** to find the JSON file that server wrote.
+Choose **Wake me in 8s**. The agent sets an alarm with `create_schedule` and goes to sleep. Eight seconds later, its own `schedule.fired` event wakes it with the note it left itself. It saves the event through a second MCP server, and **Copy receipt path** gives you the JSON file.
 
-[![The live viewer shows the caller exiting, the worker receiving the callback and the inbox saving the note about build 284.](docs/images/live-callback.png)](docs/quickstart.mdx)
+[![The live viewer shows one agent set an alarm, fall asleep, and wake up to its own note about build 284.](docs/images/live-callback.png)](docs/quickstart.mdx)
 
-Try **Ping every 5s** while a wake-up is pending. Pause the pings, open **View schedules**, and watch the wake-up arrive on its own. Switch from **Summary** to **Details** to see the actual MCP requests, events, and receipts.
+Try **Ping every 5s** while the agent is asleep. Pause the pings, open **View schedules**, and watch the wake-up arrive on its own. The **Handoff** tab shows a more advanced pattern, where one process sets the alarm and exits and another one answers it. Switch from **Summary** to **Details** to see the actual MCP requests, events, and receipts.
 
-Press Ctrl+C in the terminal to stop the demo. Use `--no-open` to choose your own browser, or `--once` for a single callback and a JSON Lines trace.
+Press Ctrl+C in the terminal to stop the demo. Use `--no-open` to choose your own browser, or `--once` for a single wake-up and a JSON Lines trace. Add `--handoff` to start with the handoff.
 
 ## Keep a schedule
 

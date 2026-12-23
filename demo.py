@@ -1,4 +1,4 @@
-"""Watch a real MCP callback cross two loopback servers. Run with uv run croncierge dev demo."""
+"""Watch an agent set an alarm, sleep and wake up over real MCP. Run with uv run croncierge dev demo."""
 
 import argparse
 import asyncio
@@ -32,7 +32,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from examples.worker import Conflict, Worker, connected
+from examples.worker import NAMES, Agent, Conflict, connected
 
 logger = logging.getLogger(__name__)
 EXAMPLES = Path(__file__).resolve().parent / "examples"
@@ -103,11 +103,11 @@ async def process(args: list[str], *, token: str | None = None):
 
 
 class Desk:
-    """Expose a bounded activity log and the demo's own two schedule slots."""
+    """Expose a bounded activity log and the demo's own schedule slots."""
 
     def __init__(self, scheduler, inbox, args):
         self.args = args
-        self.worker: Worker
+        self.agent: Agent
         self.trace: deque[dict] = deque(maxlen=100)
         self.sequence = 0
         self.changed = asyncio.Event()
@@ -152,11 +152,11 @@ class Desk:
                         "stage": "state",
                         "schedules": {
                             k: s.model_dump(mode="json")
-                            for k, s in self.worker.active.items()
+                            for k, s in self.agent.active.items()
                         },
-                        "interval": self.worker.ping_seconds,
-                        "pings": self.worker.pings,
-                        "disconnected": self.worker.disconnected,
+                        "interval": self.agent.ping_seconds,
+                        "pings": self.agent.pings,
+                        "disconnected": self.agent.disconnected,
                     }
                 )
                 yield "data: " + json.dumps(records) + "\n\n"
@@ -171,9 +171,9 @@ class Desk:
     async def command(self, request):
         if request.headers.get("origin") != str(request.base_url).rstrip("/"):
             return Response(status_code=403)
-        if self.worker.disconnected:
+        if self.agent.disconnected:
             return PlainTextResponse(
-                "The worker disconnected. Restart the demo.", status_code=503
+                "The agent disconnected. Restart the demo.", status_code=503
             )
         if request.url.path == "/schedules":
             data = None
@@ -187,15 +187,15 @@ class Desk:
                 data = await request.json()
             except ValueError:
                 return Response(status_code=400)
-            if not isinstance(data, dict) or data.get("kind", "wake") not in (
-                "wake",
-                "ping",
-            ):
+            if not isinstance(data, dict):
+                return Response(status_code=400)
+            kind = data.get("kind", "wake")
+            if not isinstance(kind, str) or kind not in NAMES:
                 return Response(status_code=400)
         try:
-            async with self.worker.lock:
+            async with self.agent.lock:
                 if data is None:
-                    return JSONResponse(await self.worker.inspect())
+                    return JSONResponse(await self.agent.inspect())
                 return await self._control(request.method, data)
         except Conflict as exc:
             return PlainTextResponse(str(exc), status_code=409)
@@ -222,7 +222,7 @@ class Desk:
                     "Use a wake-up delay of 2 to 120 seconds and a note up to 240 characters.",
                     status_code=400,
                 )
-            await self.worker.create(kind, note, seconds)
+            await self.agent.create(kind, note, seconds)
         else:
             schedule_id = data.get("schedule_id")
             if not isinstance(schedule_id, str) or not schedule_id:
@@ -239,7 +239,7 @@ class Desk:
                     or action not in allowed
                 ):
                     return Response(status_code=400)
-            await self.worker.change(kind, action, schedule_id)
+            await self.agent.change(kind, action, schedule_id)
         return Response(status_code=202)
 
 
@@ -271,7 +271,7 @@ async def viewer(desk):
         yield
         # Uvicorn re-raises the original signal after application shutdown.
         # Finish cancelling the demo schedules before it reaches asyncio.run.
-        await desk.worker.close()
+        await desk.agent.close()
 
     class Viewer(uvicorn.Server):
         def handle_exit(self, sig, frame):
@@ -295,12 +295,14 @@ async def viewer(desk):
         # Accept connections as soon as the terminal or browser sees the URL.
         sock.listen()
         url = f"http://{LOCAL}:{sock.getsockname()[1]}"
+        if desk.args.handoff:
+            url += "/#handoff"
         config = uvicorn.Config(
             app, log_level="error", access_log=False, timeout_graceful_shutdown=2
         )
         runner = Viewer(config)
         print(
-            f"\n  Open {url} to schedule a callback. Press Ctrl+C to stop.\n",
+            f"\n  Open {url} to set an alarm. Press Ctrl+C to stop.\n",
             flush=True,
         )
         if not desk.args.no_open:
@@ -322,7 +324,14 @@ async def main():
         "--once", action="store_true", help="Run once, print JSON Lines and exit."
     )
     parser.add_argument(
-        "--note", default="", help="A short note to pass through the callback."
+        "--handoff",
+        action="store_true",
+        help="Start with the two-process handoff, where a caller sets the alarm and exits.",
+    )
+    parser.add_argument(
+        "--note",
+        default="Check the error rate for build 284.",
+        help="The note the alarm carries (default: %(default)s)",
     )
     parser.add_argument(
         "--delay", type=int, default=8, help="Delay in seconds, from 2 to 120."
@@ -338,7 +347,7 @@ async def main():
         parser.error("Use a delay of 2 to 120 seconds and a note up to 240 characters.")
     args.output = args.output.resolve()
     if not args.once:
-        print("Connecting to Croncierge and starting a local review inbox…", flush=True)
+        print("Connecting to Croncierge and starting a local inbox…", flush=True)
     os.environ["NO_PROXY"] = "127.0.0.1,localhost,::1"
     with tempfile.TemporaryDirectory() as tmp:
         async with AsyncExitStack() as stack:
@@ -375,23 +384,27 @@ async def main():
                 print(
                     "  Croncierge  ",
                     scheduler["url"],
-                    "\n  Review inbox",
+                    "\n  Inbox       ",
                     inbox["url"],
                     flush=True,
                 )
             desk = Desk(scheduler, inbox, args)
             async with connected(
                 scheduler["url"], inbox["url"], token, args.output, desk.report
-            ) as worker:
-                desk.worker = worker
+            ) as agent:
+                desk.agent = agent
                 if args.once:
                     async with asyncio.timeout(args.delay + 45):
-                        async with worker.lock:
-                            await worker.create("wake", args.note, args.delay)
-                        await worker.delivered.wait()
-                        if worker.disconnected:
+                        async with agent.lock:
+                            await agent.create(
+                                "handoff" if args.handoff else "wake",
+                                args.note,
+                                args.delay,
+                            )
+                        await agent.delivered.wait()
+                        if agent.disconnected:
                             raise RuntimeError(
-                                "Lost the worker before verifying the callback."
+                                "Lost the agent before verifying the callback."
                             )
                 else:
                     await viewer(desk)

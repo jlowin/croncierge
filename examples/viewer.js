@@ -8,26 +8,39 @@ const feed = new EventSource("/trace");
 let online = false;
 let pending = false;
 let detailed = false;
+let handoff = location.hash === "#handoff";
 let records = [];
 let state = { schedules: {}, interval: 5 };
 let session = null;
+
+// The one-shot alarm in the visible scenario. Pings belong to the single agent.
+const alarm = () => (handoff ? "handoff" : "wake");
+const shown = (row) => !row.kind || (row.kind === "handoff") === handoff;
 
 function summary(row) {
   switch (row.stage) {
     case "ready":
       return "Croncierge and inbox ready";
     case "connected":
-      return "Worker connected";
+      return handoff ? "Worker connected" : "Agent connected";
     case "listening":
       return "Subscribed to schedule.fired";
     case "account":
       return row.plan.name + " plan";
+    case "scheduled":
+      return row.kind === "ping" ? "Pings started" : "Alarm set";
+    case "asleep":
+      return "Agent asleep";
     case "caller":
-      return row.request.name === "Ping" ? "Pings requested" : "Wake-up requested";
+      return "Caller started";
     case "exit":
       return "Caller exited";
     case "received":
-      return row.kind === "ping" ? "Ping " + row.number + " received" : "Wake-up received";
+      return {
+        wake: "Agent awake",
+        ping: "Ping " + row.number + " received",
+        handoff: "Worker received the wake-up",
+      }[row.kind];
     case "saved":
       return "Saved to inbox";
     case "inspected":
@@ -110,9 +123,9 @@ function log(reset = false) {
     following = true;
     list.replaceChildren();
   }
-  const visible = detailed
-    ? records
-    : records.filter((r) => !["next", "account"].includes(r.stage));
+  const visible = records.filter(
+    (row) => shown(row) && (detailed || !["next", "account"].includes(row.stage)),
+  );
   const ids = new Set(visible.map((row) => String(row.id)));
   // Keep each existing node, including its focus, text selection and open state.
   for (const row of Array.from(list.children)) if (!ids.has(row.dataset.id)) row.remove();
@@ -131,11 +144,33 @@ function mode(value) {
 $("summary").onclick = () => mode(false);
 $("details").onclick = () => mode(true);
 
+function scenario(value) {
+  handoff = value;
+  history.replaceState(null, "", handoff ? "#handoff" : location.pathname);
+  $("soloTab").setAttribute("aria-pressed", String(!handoff));
+  $("handoffTab").setAttribute("aria-pressed", String(handoff));
+  text(
+    "story",
+    handoff
+      ? "A caller sets an alarm and exits. A worker that is already listening answers it."
+      : "The agent sets an alarm, goes to sleep, and wakes up to its own note.",
+  );
+  text("noteLabel", handoff ? "Note for the worker" : "Note to self");
+  text("wakeLabel", handoff ? "Wake-up" : "Asleep");
+  controls();
+  showReceipt();
+  log(true);
+}
+$("soloTab").onclick = () => scenario(false);
+$("handoffTab").onclick = () => scenario(true);
+
 function clocks() {
-  for (const [kind, item] of Object.entries(state.schedules)) {
+  const { [alarm()]: wake, ping } = state.schedules;
+  for (const [id, item] of Object.entries({ wakeTime: wake, pingTime: ping })) {
+    if (!item) continue;
     const delta = Date.parse(item.next_at) - Date.now();
     text(
-      kind + "Time",
+      id,
       item.paused
         ? "paused"
         : delta <= 0
@@ -148,16 +183,18 @@ function clocks() {
 }
 
 function controls() {
-  const { wake, ping } = state.schedules;
+  const { [alarm()]: wake, ping } = state.schedules;
   const disabled = !online || pending || state.disconnected;
   for (const node of document.querySelectorAll("form button, form select, #inspect, #refresh"))
     node.disabled = disabled;
   $("wakeAction").hidden = !!wake;
   $("wakeStatus").hidden = !wake;
-  $("ping").hidden = !!ping;
-  $("pingStatus").hidden = !ping;
+  $("ping").hidden = handoff || !!ping;
+  $("pingStatus").hidden = handoff || !ping;
   text("pause", ping?.paused ? "Resume" : "Pause");
-  text("delay", duration(Number($("seconds").value)));
+  const seconds = Number($("seconds").value);
+  if (seconds)
+    text("book", (handoff ? "Wake the worker in " : "Wake me in ") + duration(seconds));
   text("interval", duration(state.interval));
   clocks();
 }
@@ -165,7 +202,8 @@ $("seconds").onchange = controls;
 setInterval(clocks, 100);
 
 function showReceipt() {
-  const saved = records.findLast((row) => row.stage === "saved");
+  const saved = records.findLast((row) => row.stage === "saved" && shown(row));
+  $("proof").hidden = !saved;
   if (!saved || $("proof").dataset.id === String(saved.id)) return;
   const received = records.findLast(
     (row) => row.stage === "received" && row.event.eventId === saved.event_id,
@@ -174,7 +212,6 @@ function showReceipt() {
   text("memo", note || (saved.kind === "ping" ? "Ping receipt" : "Wake-up receipt"));
   $("memo").title = note || "";
   $("proof").dataset.id = saved.id;
-  $("proof").hidden = false;
   text("copy", "Copy receipt path");
   $("copy").title = saved.path;
 }
@@ -220,7 +257,6 @@ feed.onmessage = (event) => {
   else {
     $("seconds").replaceChildren();
     $("log").replaceChildren();
-    $("proof").hidden = true;
     delete $("proof").dataset.id;
     session = ready.at;
     $("note").value = ready.note;
@@ -247,7 +283,7 @@ async function command(method, kind, action) {
   const body = kind === "inspect" ? {} : { kind };
   if (method === "POST" && kind !== "inspect") {
     body.note = $("note").value.trim();
-    if (kind === "wake") body.seconds = Number($("seconds").value);
+    if (kind !== "ping") body.seconds = Number($("seconds").value);
   } else if (method !== "POST") {
     body.schedule_id = state.schedules[kind].id;
     if (action) body.action = action;
@@ -274,11 +310,11 @@ async function command(method, kind, action) {
 
 $("form").onsubmit = (event) => {
   event.preventDefault();
-  if (!state.schedules.wake) command("POST", "wake");
+  if (!state.schedules[alarm()]) command("POST", alarm());
 };
 $("ping").onclick = () => command("POST", "ping");
-$("cancel").onclick = () => command("DELETE", "wake");
-$("snooze").onclick = () => command("PATCH", "wake", "snooze");
+$("cancel").onclick = () => command("DELETE", alarm());
+$("snooze").onclick = () => command("PATCH", alarm(), "snooze");
 $("pause").onclick = () =>
   command("PATCH", "ping", state.schedules.ping.paused ? "resume" : "pause");
 $("stop").onclick = () => command("DELETE", "ping");
@@ -297,3 +333,4 @@ $("copy").onclick = async () => {
     window.prompt("Inbox file", $("copy").title);
   }
 };
+scenario(handoff);

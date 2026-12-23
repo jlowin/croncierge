@@ -1,7 +1,7 @@
 ---
 title: "Your first callback"
 sidebarTitle: "Quickstart"
-description: "Watch the caller exit, inspect the event a worker receives, and find the copy saved by a second MCP server."
+description: "Watch an agent set an alarm, go to sleep, and wake up to its own note."
 ---
 
 The demo runs entirely on your machine. You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The first run installs the locked dependencies. You can leave your API keys and model provider out of this exercise.
@@ -12,25 +12,25 @@ cd croncierge
 uv run --locked croncierge dev demo
 ```
 
-## Watch the handoff
+## Watch an agent wake itself
 
-The terminal prints two local MCP addresses. Croncierge keeps the schedule. A separate review inbox offers one tool, `record_callback`. The browser opens once a client has discovered tools on both servers.
+The terminal prints two local MCP addresses. Croncierge keeps the schedule. A separate inbox offers one tool, `record_callback`, which the agent uses to save what woke it. The browser opens once the agent has connected to both servers.
 
-Add a note you will recognize and choose **Wake me in 8s**. Use the arrow beside the button to change the delay.
+Edit the agent’s note to itself if you like, then choose **Wake me in 8s**. Use the arrow beside the button to change the delay.
 
 <Frame>
-  <img src="/images/live-callback.png" alt="A wake-up delivered to the inbox while the next ping counts down." />
+  <img src="/images/live-callback.png" alt="The demo’s activity list, from the agent setting an alarm and falling asleep to waking up and saving the event." />
 </Frame>
 
 <Steps>
   <Step title="Find the subscription">
-    Expand **Worker connected** to see what the worker discovered on each server. **Subscribed to schedule.fired** shows the topic for this run and the cursor FastMCP returned.
+    Expand **Agent connected** to see what the agent discovered on each server. **Subscribed to schedule.fired** shows the topic for this run and the cursor FastMCP returned.
   </Step>
-  <Step title="Watch the caller exit">
-    Compare the process IDs in **Wake-up requested** and **Caller exited**. The caller has the server’s receipt and has exited before `schedule.next_at`. The worker stays connected.
+  <Step title="Watch the agent fall asleep">
+    **Alarm set** holds the `create_schedule` request and the server’s receipt. After **Agent asleep**, the agent has nothing left to run. Only its subscription stays open.
   </Step>
   <Step title="Verify the callback">
-    Expand **Wake-up received**. Match `event.data.schedule_id` to `receipt.schedule.id` in **Caller exited**. Choose **Copy receipt path**, then open the JSON file in `.croncierge/demo/`. The worker read that file back and checked it against the entire event.
+    Expand **Agent awake** to find the note in `event.data.note`. Match `event.data.schedule_id` to `receipt.schedule.id` in **Alarm set**. Choose **Copy receipt path**, then open the JSON file in `.croncierge/demo/`. The agent read that file back and checked it against the entire event.
   </Step>
 </Steps>
 
@@ -40,18 +40,24 @@ Choose **Ping every 5s**. Each ping has the same schedule ID and a new event ID.
 
 Choose **+10s** to move the wake-up ten seconds later, or **Cancel** to remove it. **Resume** returns the pings to their original cadence. **Stop** ends the series. The local demo limits pings to five minutes, including time spent paused.
 
-**Summary** follows the worker’s activity. Select a row to inspect the JSON for one step. **Details** expands the trace, including the scheduler’s response when the worker asks for the next ping time.
+**Summary** follows the agent’s activity. Select a row to inspect the JSON for one step. **Details** expands the trace, including the scheduler’s response when the agent asks for the next ping time.
 
-Reloading or closing the page leaves the worker running. Press Ctrl+C in the terminal to stop the demo. Its temporary schedule database goes away. The inbox files stay on disk.
+Reloading or closing the page leaves the agent running. Press Ctrl+C in the terminal to stop the demo. Its temporary schedule database goes away. The inbox files stay on disk.
+
+## Hand off to another process
+
+Sometimes the process that sets an alarm is gone by the time it fires. The **Handoff** tab shows this more advanced pattern. Choose **Wake the worker in 8s**. A short-lived caller sets the alarm and exits, and a worker that was already listening to the topic receives the event.
+
+Compare the process IDs in **Worker connected** and **Caller exited**. The caller has the server’s receipt and is gone before `schedule.next_at`. The two processes share a topic and never talk to each other.
 
 <Accordion title="Running without a browser">
-  Use `--no-open` to print the viewer URL, or `--once` to run a complete handoff and write one JSON object per stage to standard output. The final `saved` record contains the path to the file.
+  Use `--no-open` to print the viewer URL, or `--once` to run a single wake-up and write one JSON object per stage to standard output. The final `saved` record contains the path to the file.
 
   ```bash
   uv run --locked croncierge dev demo --once --delay 10 --note "Review build 284" > trace.jsonl
   ```
 
-  The demo accepts 2 to 120 seconds. If the caller takes longer to exit than the delay, the demo reports a failed handoff. Increase `--delay` so you can observe the interval between exit and delivery.
+  The demo accepts 2 to 120 seconds. Add `--handoff` to run the handoff, or to open the viewer on that tab. If the caller takes longer to exit than the delay, the demo reports a failed handoff. Increase `--delay` so you can observe the interval between exit and delivery.
 </Accordion>
 
 ## Run each part

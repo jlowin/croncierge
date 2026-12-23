@@ -22,23 +22,27 @@
             </h1>
             <span id="connection" role="status">Connecting</span>
           </header>
+          <div class="tabs" role="group" aria-label="Scenario">
+            <button id="soloTab" aria-pressed="true">One agent</button>
+            <button id="handoffTab" aria-pressed="false">Handoff</button>
+          </div>
+          <p id="story"></p>
           <form id="form">
+            <label for="note" id="noteLabel"></label>
             <input
               id="note"
-              aria-label="Note for the worker"
-              placeholder="Leave a note for the worker"
               maxlength="240"
               autocomplete="off"
             />
             <div class="pair primary" id="wakeAction">
-              <button id="book" type="submit" disabled>Wake me in <span id="delay"></span></button>
+              <button id="book" type="submit" disabled></button>
               <label class="choose">
-                <select id="seconds" aria-label="Call back in" disabled></select>
+                <select id="seconds" aria-label="Wake-up delay" disabled></select>
                 <span class="chevron" aria-hidden="true"></span>
               </label>
             </div>
             <div class="pair primary running" id="wakeStatus" hidden>
-              <span>Wake-up <time id="wakeTime"></time></span>
+              <span><span id="wakeLabel"></span> <time id="wakeTime"></time></span>
               <button
                 type="button"
                 id="snooze"
