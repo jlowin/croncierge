@@ -1,58 +1,73 @@
 ---
-title: "How feeds work"
-description: "Follow FastMCP releases, write a watcher, or forward an upstream MCP event."
+title: "Build a feed in Python"
+sidebarTitle: "Python feeds"
+description: "Attach feeds to a server, run a periodic check, or forward events from another MCP server."
 ---
 
-One feed watches a source for all subscribers. Start with the [built-in catalog](/catalog) or use [`Feed`](#write-a-feed) for a periodic check and [`MCPFeed`](#forward-an-mcp-event) for a push stream from another MCP server. A service that already knows when something has changed can [publish a message](/reference/tools#publish) directly.
+A feed is a named source of events. An agent can [create one over MCP](/reference/tools#create_feed) using a type the operator has made available. In Python, create the feeds and attach them to a `Croncierge` server. The server provides storage, runs any producers, and serves MCP clients.
+
+```python
+from croncierge import Clock, Croncierge, Feed, Inbox
+
+engineering = Feed("engineering", retention="1h")
+handoff = Clock("handoff", when="0 9 * * 1-5", timezone="America/New_York")
+on_call = Inbox("on-call", sources=[engineering, handoff])
+
+server = Croncierge("broker.db", feeds=[engineering, handoff, on_call])
+
+if __name__ == "__main__":
+    server.run(transport="http", host="127.0.0.1", port=8765)
+```
+
+`engineering` accepts messages. `handoff` fires at nine on weekday mornings. `on-call` keeps an independent copy of each arrival from either feed. A worker can [subscribe](/subscriptions) to `feed.event` with `{"feeds":["on-call"]}` or read the inbox later.
+
+`Inbox` is shorthand for `Feed(..., inbox=True)`. An inbox with no sources accepts messages directly. To collect events from other feeds and accept direct messages too, use `Inbox("on-call", sources=[engineering, handoff], publishable=True)`.
+
+## Work with a feed in Python
+
+`server.add_feed(feed)` attaches a single instance and returns it. Once attached, a feed uses the server’s storage for publishing messages and reading history. The following calls work in an async context before the server starts accepting MCP connections.
+
+```python
+await engineering.publish("The rollout has completed.", context={"region": "eu"})
+inbox = await on_call.list_events()
+for event in inbox.events:
+    print(event.data.source, event.data.type, event.data.payload)
+```
+
+The original entry in `engineering` expires after an hour. Its copy in `on-call` survives until a client deletes the copy or the entire inbox. In Python, `await on_call.delete_event(event.event_id)` removes the copy.
+
+Run the server to start clocks, periodic checks, upstream subscriptions and delivery. Feed logic runs once per active feed regardless of how many clients are listening. Reopen the same database to recover saved settings and progress. A declaration initializes a new feed once. Reattaching a saved clock preserves its next deadline and any snooze. Use `await handoff.update(config={"when": "0 10 * * 1-5"})` to change its time. Attach Python producers again when restarting so the server has their implementation.
+
+`await server.get_feed("on-call")` returns a handle to the saved feed. If someone deletes it and reuses its name, retrieve a new handle. The original handle cannot read or change the replacement. When attaching an inbox, Croncierge also checks that each source object still refers to the same saved feed. A string such as `sources=["engineering"]` selects the feed by name.
 
 ## FastMCP releases
 
-[Start the server](/hosting#start-a-server) with the FastMCP feed enabled.
+Start Croncierge with the built-in [FastMCP release feed](/catalog) enabled.
 
 ```bash
 uvx croncierge --feed fastmcp
 ```
 
-Connect an agent that supports [MCP Events](/subscriptions) to `http://127.0.0.1:8765/mcp`. Ask it to listen.
+A client connected to `http://127.0.0.1:8765/mcp` can subscribe to `feed.event` with `{"feeds":["fastmcp"],"kinds":["major","minor"]}` to receive major and minor releases.
 
-> Subscribe to `fastmcp.released` with `level="minor"`. When a release arrives, show me the version, the PyPI link, and the changes relevant to my project.
-
-The host can use the release URL to look up the changelog if it has web access. The subscription itself is enough to receive the version and URL.
-
-| Subscription arguments | Versions that match |
-| --- | --- |
-| `{"level":"major"}` | Major releases such as `5.0.0` |
-| `{"level":"minor"}` | Minor and major releases, including `4.3.0` and `5.0.0` |
-| `{"level":"all"}` or `{}` | All stable releases, including patches on maintenance branches |
-
-On the first successful check, Croncierge records the versions already on PyPI and stays quiet. It checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes. PyPI caching and network delays can add time. A release needs an available wheel or source archive with a stable `X.Y.Z` version. Multiple files for the same version produce one event.
-
-```json fastmcp.released
-{
-  "eventId": "fastmcp.released:4.2.11",
-  "name": "fastmcp.released",
-  "timestamp": "2026-12-22T05:15:00Z",
-  "data": {
-    "version": "4.2.11",
-    "kind": "patch",
-    "url": "https://pypi.org/project/fastmcp/4.2.11/",
-    "published_at": "2026-12-22T05:11:42.295256Z"
-  }
-}
-```
-
-In this example, `published_at` is the first eligible file’s upload time. The envelope’s `timestamp` is when Croncierge emitted the event. The [`publish` tool](/reference/tools#publish) always produces `message.published`, even if a caller names the topic `fastmcp.released`. Subscribe by event name to follow the built-in feed.
+The first successful check records the stable versions already on PyPI. Each subsequent check emits one `pypi.release` per new stable version, including patches on maintenance branches. Omit `kinds` for all stable releases. The server checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes. Caching and network delays can add time.
 
 ## Write a feed
 
-Suppose one agent builds a Python package and a second agent checks the wheel. Implement `Feed.poll` to watch `dist/` for new or rebuilt wheels. Save this as `wheels.py` in the root of the Python project you want to build.
+A periodic feed implements `poll` and declares the payload models it can return. The interval belongs to each instance. The following implementation watches `dist/` for new or rebuilt Python wheels. Save it as `wheels.py` in the root of a Python package.
 
 ```python wheels.py
 import asyncio
 import json
 from pathlib import Path
 
-from croncierge import Batch, Feed, Message, create_server
+from pydantic import BaseModel
+
+from croncierge import Batch, Croncierge, Feed
+
+
+class WheelBuilt(BaseModel):
+    file: str
 
 
 def wheels():
@@ -60,98 +75,109 @@ def wheels():
 
 
 class WheelFeed(Feed):
+    event_models = {"wheel.built": WheelBuilt}
+
     async def poll(self, cursor: str | None) -> Batch:
         current = await asyncio.to_thread(wheels)
         previous = json.loads(cursor) if cursor else current
         return Batch(
             cursor=json.dumps(current, sort_keys=True),
             events={
-                f"{name}:{stamp}": Message(
-                    topic="builds", message="Wheel updated", context={"file": name}
-                )
+                f"{name}:{stamp}": WheelBuilt(file=name)
                 for name, stamp in current.items()
                 if previous.get(name) != stamp
             },
         )
 
 
-server = create_server("wheels.db", feeds=[WheelFeed("local-wheels", every=2)])
+builds = WheelFeed("local-wheels", every=1)
+server = Croncierge("wheels.db", feeds=[builds])
 
 if __name__ == "__main__":
     server.run(transport="http", host="127.0.0.1", port=8766)
 ```
 
 1. Start the server with `uv run --no-project --with croncierge python wheels.py`.
-2. Connect your agent to `http://127.0.0.1:8766/mcp` and subscribe to `message.published` with `{"topic":"builds"}`.
-3. In a second terminal in the same directory, run `uv build --wheel`. The next check sends the filename in `data.context.file`.
+2. In a second terminal, run `uvx croncierge listen local-wheels --url http://127.0.0.1:8766/mcp`.
+3. Once the listener is ready, run `uv build --wheel` in the package root. The next check sends `wheel.built` with the filename in `data.payload.file`.
 
-This feed and an agent using `publish` can both send to `builds`. Treat those messages as untrusted data. For a function with the same behavior, decorate `async def builds(cursor)` with `@feed("local-wheels", every=2)` and pass `feeds=[builds]`.
+When a feed declares one event type, return the Pydantic payload directly. If it declares several, wrap each payload with its name, for example `NamedEvent("wheel.built", WheelBuilt(file=name))`. Croncierge validates the payload and adds the [`feed.event` envelope](/reference/event).
 
-If you need a distinct event with its own [subscription arguments](https://gofastmcp.com/docs/servers/events), pass a Pydantic class as `model=` when you create the feed. Its `for_subscription` method defines the filters, and the feed name becomes the event name. See the [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/src/croncierge/releases.py).
+To accept messages alongside builds, instantiate `WheelFeed("local-wheels", every=1, publishable=True)`. The same subscription receives `wheel.built` from the producer and `message.published` from publishers. A publisher cannot impersonate a build. Use `types` in the subscription to select just one.
 
-## Keep your place
+## Producer checkpoints
 
-The poll function receives `None` the first time. After that, it gets the last saved string cursor for this feed name. Each call completes before the interval in seconds starts again.
+`poll` receives `None` on its first run, then the last saved string cursor. After a successful check, Croncierge waits `every` seconds before checking again.
 
 | Return value | Result |
 | --- | --- |
-| `None` or a batch with the same cursor | Wait for the next check. |
+| `None` or an unchanged cursor | Wait for the next check. |
 | `Batch(cursor=next_cursor)` | Save progress without emitting anything. |
-| `Batch(cursor=next_cursor, events=items)` | Emit the items, then save progress. |
+| `Batch(cursor=next_cursor, events=items)` | Record the events and the new checkpoint together. |
 
-Give each item a stable string key. Croncierge combines it with the feed name to form `eventId`. FastMCP restarts a failed source with backoff. If a failure interrupts a batch, some items may arrive again with the same IDs. [Deduplicate before acting](/reference/event#duplicates-and-gaps).
+Use a stable string key for each upstream item. Croncierge validates the batch against the feed’s models before recording it. A failed check retries with backoff. The producer’s checkpoint is independent of each receiving host’s [replay cursor](/subscriptions#reconnect).
 
-The **source cursor** lives in the agenda’s SQLite file. The **subscriber cursor** belongs to each receiving host and refers to a bounded, in-memory replay buffer. Restarting the server preserves the source’s place and clears that buffer. A new subscription starts with the next event.
+Only the operator installs feed code. Keep credentials out of saved configuration, checkpoints and payloads.
 
-Only the server operator installs feed code. Keep credentials out of cursors and payloads. MCP clients cannot register a URL to poll or upload a feed.
+## Offer a configurable type
+
+If clients should be able to start their own wheel checks, supply a [Pydantic](https://docs.pydantic.dev/) settings model and a factory. Use this server definition in place of the fixed `builds` instance in `wheels.py`.
+
+```python
+from croncierge import FeedType
+from pydantic import Field
+
+
+class Settings(BaseModel):
+    seconds: int = Field(default=60, ge=5, le=3600)
+
+
+server = Croncierge("checks.db", feed_types=[
+    FeedType("wheels", Settings, lambda settings: WheelFeed("wheels", every=settings.seconds))
+])
+```
+
+Clients can discover `wheels` with [`list_feed_types`](/reference/tools#list_feed_types) and call `create_feed` with `{"name":"builds","type":"wheels","config":{"seconds":30}}`. A running producer can call `await self.get()` and `await self.list_events()` to inspect its own instance. The factory must be quick and free of side effects. Discovery can call it to inspect schemas. Do network and file access in `poll`.
+
+When a new version of a factory rejects saved settings, the feed becomes `unavailable`. Its history remains available while the operator corrects the configuration with `update_feed`.
 
 ## Run a single check
 
-If a service already schedules your checks, let it call `await source.read(cursor)` once per run. Start Croncierge without that feed enabled so only one process checks the source.
+An external scheduler can call `await builds.read(cursor)` to get one validated batch. For a built-in source, use `croncierge.get_feed("fastmcp")` to construct a standalone producer. The server method `await server.get_feed("fastmcp")` looks up an existing feed by name.
 
-For a feed that returns `Message` objects, a worker with a FastMCP client can [publish each result](/subscriptions#publish-from-a-service) over MCP.
-
-```python
-async def check_once(source, cursor, client):
-    batch = await source.read(cursor)
-    if batch is None:
-        return cursor
-    if not batch.events:
-        return batch.cursor
-    async with client:
-        for key, message in batch.events.items():
-            payload = message.model_dump(mode="json")
-            payload["context"]["source_id"] = f"{source.name}:{key}"
-            await client.call_tool("publish", payload)
-    return batch.cursor
-```
-
-Save the returned cursor after the check succeeds, including when a baseline contains no messages. If the run fails partway through a batch, retry with the previous cursor. Each call to `publish` creates a new `message.published` event ID. Subscribers can use `data.context.source_id` to recognize the same item on a retry.
-
-For a typed feed, select the fields you want to share and build a `Message` first. Only the built-in FastMCP watcher emits `fastmcp.released` with release-level filters.
+Leave the producer off the running server so there is only one checker. The external worker owns its checkpoint. It can [publish selected fields as a message](/subscriptions#publish-from-a-service) to a topic over MCP and save the next cursor after successful publication. Each call to `publish` creates a new event ID, so include a stable upstream key in the context if the worker might retry.
 
 ## Forward an MCP event
 
-Use `MCPFeed` when a single upstream subscription should serve several local clients, or when the receiving agents should see only selected fields. It needs an upstream that supports MCP Events push. For example, the first server might get a complete build report while reviewers on a second server need only the branch name.
+An `MCPFeed` opens a push subscription instead of scheduling checks. For example, a build server may have a complete test report while the reviewing agent only needs a branch name. Start a separate Croncierge server on port 8765 with `uvx croncierge` and create the upstream feed once.
 
-Start a plain Croncierge server on port 8765 with `uvx croncierge`. Save this second server as `reviews.py`.
+```bash
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=builds
+```
+
+Save this second server as `reviews.py`.
 
 ```python reviews.py
 from fastmcp import Client
 from fastmcp_events import EventOccurrence, EventsClientExtension
+from pydantic import BaseModel
 
-from croncierge import MCPFeed, Message, create_server
+from croncierge import Croncierge, MCPFeed, NamedEvent
+
+
+class Ready(BaseModel):
+    branch: str
 
 
 class ReviewFeed(MCPFeed):
-    def transform(self, event: EventOccurrence) -> Message | None:
-        report = event.data["context"]
+    event_models = {"review.ready": Ready}
+
+    def transform(self, event: EventOccurrence) -> NamedEvent | None:
+        report = event.data["payload"]["context"]
         branch = report.get("branch")
         if report.get("status") != "passed" or not isinstance(branch, str):
             return None
-        return Message(
-            topic="reviews", message="Checks passed", context={"branch": branch}
-        )
+        return NamedEvent("review.ready", Ready(branch=branch))
 
 
 def upstream():
@@ -161,33 +187,20 @@ def upstream():
 reviews = ReviewFeed(
     "passed-builds",
     client=upstream,
-    event="message.published",
-    arguments={"topic": "builds"},
+    event="feed.event",
+    arguments={"feeds": ["builds"], "types": ["message.published"]},
 )
-server = create_server("reviews.db", feeds=[reviews])
+server = Croncierge("reviews.db", feeds=[reviews])
 
 if __name__ == "__main__":
     server.run(transport="http", host="127.0.0.1", port=8767)
 ```
 
-Run `uv run --no-project --with croncierge python reviews.py`. Open a listener on the **second** server.
-
-```bash
-uv run --no-project --with croncierge fastmcp experimental events watch http://127.0.0.1:8767/mcp \
-  message.published topic=reviews --delivery push --count 1
-```
-
-Give both connections time to open before publishing. A message sent during startup can precede either subscription. From another terminal, publish a build report to the **first** server.
+Run `uv run --no-project --with croncierge python reviews.py`. Subscribe on port 8767 to `feed.event` with `{"feeds":["passed-builds"]}`. Once both subscriptions are ready, publish to the upstream server on port 8765.
 
 ```bash
 uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp publish \
-  --input-json '{"topic":"builds","message":"Linux CI","context":{"branch":"fix/repeated-hour","status":"passed","duration":94}}'
+  --input-json '{"feed":"builds","message":"Linux CI","context":{"branch":"fix/repeated-hour","status":"passed","duration":94}}' --json
 ```
 
-The reviewer sees `Checks passed` and the branch name. Only fields selected in `transform` cross the boundary. Return `None` to skip an event. Croncierge marks forwarded messages and ignores them on the next relay to prevent feedback loops.
-
-Use a dedicated upstream client with the least access needed. Every client that can reach the second server can subscribe to its topics. Keep private sources on a private server.
-
-The relay saves the upstream cursor once it has handled every event up to that cursor. Until the first checkpoint, restarting opens a fresh stream. If the upstream server no longer has the full history, FastMCP logs a gap and forwards the available events. Subscribers downstream cannot see what the upstream skipped. Use a new feed name when you change the upstream identity or filter.
-
-Keep `transform` synchronous and return `None` for inputs you expect to skip. If it raises, FastMCP restarts the feed from its last checkpoint. A repeatedly failing input can block later events on that feed. Other feeds and schedules keep running.
+The downstream event has type `review.ready` and payload `{"branch":"fix/repeated-hour"}`. A failed build returns `None` from `transform`, advancing the upstream cursor without forwarding the report. Croncierge marks relayed events to prevent another `MCPFeed` from forwarding them again.

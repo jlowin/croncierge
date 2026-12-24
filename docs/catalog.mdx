@@ -3,44 +3,43 @@ title: "Feed catalog"
 description: "Follow a release, a service incident, or a published earthquake report from an MCP client."
 ---
 
-Use a schedule when you know **when** to check. Use a feed when you know **what** you're waiting for. For example, a release feed can wake your agent when uv ships so it can compare the new release notes with your project's pinned version.
+A catalog feed periodically checks a public source for changes. The first successful check establishes a baseline. Each subsequent check emits events for new items, regardless of whether any clients are connected.
 
-## Enable sources
+## Find a source
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, list the built-in sources and their check intervals. The first invocation downloads the package. Listing feeds makes no requests to the sources.
+The [`list_catalog`](/reference/tools#list_catalog) tool searches the local catalog and reports whether each source already has a feed on this server. A **source ID** identifies an integration. A **feed name** identifies the instance to which clients subscribe.
 
-```bash
-uvx croncierge feeds
+For the GitHub releases of uv, a query of `{"query":"astral-sh/uv"}` returns the source ID `github/astral-sh/uv`.
+
+If the result already has a feed, pass its name to `get_feed` for the exact subscription. On a fresh server, `feed` is null. Start the source with [`create_feed`](/reference/tools#create_feed).
+
+```json create_feed
+{"name":"uv","type":"catalog","config":{"source":"github/astral-sh/uv"}}
 ```
 
-Choose the sources this server will check. Repeat `--feed` for each one.
+The server checks GitHub every 20 minutes for this feed. All subscribers share the same check.
+
+The [`get_feed`](/reference/tools#get_feed) response for `{"name":"uv"}` includes the status of the latest check and the time of the last successful check. An `active` feed can report `check.status = "retrying"` if the upstream request failed.
+
+<Accordion title="Choose sources at server startup">
+  The `uvx croncierge feeds` command lists all available sources without contacting them. At startup, the server uses each selected source ID as the feed name.
+
+  ```bash
+  uvx croncierge --feed github/astral-sh/uv --feed status/github
+  ```
+
+  Add `--no-catalog` to disable client-created catalog feeds. Explicit `--feed` sources still run. Without their flags on restart, installed sources are unavailable and their history follows the usual retention rules.
+</Accordion>
+
+## Subscribing to a feed
+
+An [MCP Events](/subscriptions) client subscribes to `feed.event` with `{"feeds":["uv"]}`. If the server installed the feed at startup, its default name is `github/astral-sh/uv`. The `get_feed` tool returns the exact subscription arguments for either configuration.
+
+The following command opens a push stream for the feed named `uv`.
 
 ```bash
-uvx croncierge --feed github/astral-sh/uv --feed status/github
+uvx croncierge listen uv
 ```
-
-Every source is off by default. The first successful check records the existing items without announcing them. After that, the server checks each enabled source once per interval, even if nobody is listening. Ten subscribers share the same check.
-
-## Subscribe from your agent
-
-Connect an [MCP Events client](/subscriptions) to `http://127.0.0.1:8765/mcp`. Try either request.
-
-> Use `list_feeds` to find the uv release feed and subscribe to it. When uv ships, compare the release with the version pinned in this project. Show me anything that affects our lockfile.
-
-> Subscribe to `feed.updated` with `feed="status/github"` and `kind="resolved"`. When GitHub resolves an incident, send me the title and the incident link.
-
-The first request requires a host that can read your project and the release notes. Croncierge only sends the change. Your host decides what to do with it.
-
-The [`list_feeds` tool](/reference/tools#list_feeds) returns the feeds enabled here. Use each entry’s `event` and `arguments` to subscribe. For `feed.updated`, `feed` is an exact ID. Add `kind` to match one kind of update, or omit it for all changes from that feed. If an ID is disabled or unknown, the subscription fails. A misspelled kind can leave you waiting, so use a value from `kinds`.
-
-To see the next uv release directly in a second terminal, keep a push stream open.
-
-```bash
-uv run --no-project --with croncierge fastmcp experimental events watch http://127.0.0.1:8765/mcp \
-  feed.updated feed=github/astral-sh/uv --delivery push --count 1
-```
-
-The listener waits for an actual release. To see an event in the next minute, try a [scheduled callback](/quickstart).
 
 ## Choose a feed
 
@@ -50,11 +49,11 @@ The listener waits for an actual release. To see an event in the next minute, tr
 | `pypi/pydantic` | 5 min | The first eligible file of a new stable `X.Y.Z` version, including maintenance releases. |
 | `status/github` | 2 min | An incident update. Filter on a state such as `investigating`, `identified`, `monitoring` or `resolved`. |
 | `earthquakes/4.5` | 2 min | A newly observed USGS event of magnitude 4.5 or higher. Later revisions of the same event stay quiet. |
-| `fastmcp` | 5 min | A stable FastMCP version on PyPI. This feed has its own [`fastmcp.released` event](/feeds#fastmcp-releases) and `level` filter. |
+| `fastmcp` | 5 min | A stable FastMCP version on PyPI. See [FastMCP releases](/feeds#fastmcp-releases). |
 
-[Browse all source IDs on GitHub](https://github.com/jlowin/croncierge/tree/main/feeds). For general PyPI feeds, `kind="minor"` matches only minor releases. The FastMCP-specific `level="minor"` includes majors.
+[Browse all source IDs on GitHub](https://github.com/jlowin/croncierge/tree/main/feeds). For all PyPI sources, `{"types":["pypi.release"],"kinds":["minor","major"]}` includes minor and major releases. Omit `kinds` to include patches too.
 
-To stop listening, cancel the subscription in your host. The other subscribers keep theirs. To stop checking a source for everyone, restart the server without its `--feed` flag. MCP clients cannot enable sources, change intervals, or submit URLs to fetch.
+Canceling a subscription stops delivery to one client. Calling [`update_feed`](/reference/tools#update_feed) with `paused: true` stops checks for everyone until a client sets `paused: false`. The operator controls which sources are available. MCP clients cannot supply arbitrary URLs or change the built-in intervals.
 
 ## What can be missed?
 
@@ -62,4 +61,4 @@ To stop listening, cancel the subscription in your host. The other subscribers k
 - The [USGS feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) covers the past day. Use official emergency alert services for safety decisions.
 - The [PyPI Simple API](https://docs.pypi.org/api/index-api/) watcher skips yanked files, prereleases and nonstandard version formats. The same release can have many wheels. It produces one event per version.
 - Intervals are minimum delays between checks. The server waits longer when an upstream asks it to retry later. Anonymous GitHub quotas are [shared by IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-- The server saves each [source cursor](/feeds#keep-your-place) in SQLite. Subscriber replay is bounded and in memory. Treat [event payloads](/reference/event#feed-updated) as untrusted data and deduplicate by `eventId` before acting.
+- The server saves each [source cursor](/feeds#producer-checkpoints) in SQLite. Subscriber replay persists for each feed’s retention period. Treat [event payloads](/reference/event#github-release) as untrusted data and deduplicate by `eventId` before acting.

@@ -18,25 +18,22 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from ._http import PublicFeed, snapshot
 from ._http import client as _client
-from .feeds import Batch
-
-RELEASE_EVENT = "fastmcp.released"
+from .feeds import Batch, NamedEvent
 
 
 class Release(BaseModel):
-    """FastMCP is available on PyPI. Choose major, minor (includes major), or all stable releases."""
+    """A new stable release is available on PyPI."""
 
     version: str
     kind: Literal["major", "minor", "patch"]
     url: str
     published_at: AwareDatetime
 
-    def for_subscription(
-        self, level: Literal["major", "minor", "all"] = "all"
-    ) -> Release | None:
-        if level == "all" or self.kind == "major" or level == self.kind:
-            return self
-        return None
+
+class PackageRelease(Release):
+    """A new stable package version on PyPI."""
+
+    project: str
 
 
 class _Cursor(BaseModel):
@@ -150,9 +147,18 @@ def _parse_index(
 class FastMCPReleases(PublicFeed):
     """Seed on first use, then report new stable releases from PyPI."""
 
+    @property
+    def event_models(self):
+        return {"pypi.release": PackageRelease}
+
+    def named_event(self, item: BaseModel | NamedEvent) -> NamedEvent:
+        if type(item) is Release:
+            item = PackageRelease(project="fastmcp", **item.model_dump())
+        return super().named_event(item)
+
     async def poll(self, cursor: str | None) -> Batch | None:
         async with _client() as client:
             return await poll_releases(cursor, client)
 
 
-fastmcp_releases = FastMCPReleases(RELEASE_EVENT, every=300, model=Release)
+fastmcp_releases = FastMCPReleases("fastmcp", every=300, model=Release)

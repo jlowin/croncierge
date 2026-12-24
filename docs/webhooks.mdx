@@ -59,7 +59,7 @@ Verify the original request bytes before reading any fields. In a real handler, 
 
 ## Register and renew
 
-Run the subscription client with the same `RECEIVER_SECRET` as the receiver and the bearer token for Croncierge. Adjust the URLs to your deployment. The example requests a one-day subscription for the `releases` topic and prints the lease metadata. Save it as `subscribe.py` and run `uv run --no-project --with "fastmcp[events]==4.2.11" python subscribe.py`.
+Run the subscription client with the same `RECEIVER_SECRET` as the receiver and the bearer token for Croncierge. Adjust the URLs to your deployment. The example requests a one-day subscription for the `review` feed and prints the lease metadata. Save it as `subscribe.py` and run `uv run --no-project --with "fastmcp[events]==4.2.11" python subscribe.py`.
 
 ```python subscribe.py
 import asyncio
@@ -77,8 +77,8 @@ async def subscribe():
     ) as host:
         lease = await subscribe_webhook(
             host,
-            "schedule.fired",
-            {"topic": "releases"},
+            "feed.event",
+            {"feeds": ["review"]},
             url="https://hooks.example.org/events",
             secret=os.environ["RECEIVER_SECRET"],
             cursor=os.getenv("RECEIVER_CURSOR"),
@@ -93,6 +93,6 @@ if __name__ == "__main__":
 
 Save the cursor for the next request. Renew **before the returned `refresh_before`** with the same authenticated principal, event name, arguments, and URL. Pass the saved cursor as `RECEIVER_CURSOR`. FastMCP challenges the receiver during renewal too. For a new subscription, omit the cursor to start from now.
 
-Croncierge allows leases up to 24 hours. A schedule for next month is fine. Its receiving host needs to keep renewing until the alarm fires. If the lease lapses, a cursor can help recover only the events that remain in the [buffer](/reference/event#duplicates-and-gaps).
+Croncierge allows leases up to 24 hours. A schedule for next month is fine. Its receiving host needs to keep renewing until the alarm fires. If the lease lapses, a cursor can help recover only the events that remain in the [event log](/reference/event#duplicates-and-gaps).
 
-To stop delivery early, call `unsubscribe_webhook` with the same client, event, arguments, and URL. This leaves the schedules intact.
+To stop delivery early, call `unsubscribe_webhook` with the same client, event, arguments, and URL. This leaves the feeds intact.

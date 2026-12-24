@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 import httpx2
 import pytest
+from fastmcp import Client
 
-from croncierge import _http, catalog, get_feed
+from croncierge import Croncierge, _http, catalog, get_feed
 
 
 def mock_source(monkeypatch, url, responses):
@@ -383,3 +384,66 @@ async def test_pypi_catalog_is_project_specific(monkeypatch):
     [release] = changed.events.values()
     assert isinstance(release, catalog.FeedUpdate)
     assert str(release.url) == "https://pypi.org/project/pydantic/2.12.1/"
+
+
+async def test_catalog_check_reports_retry_and_recovers_without_emitting_baseline(
+    tmp_path, monkeypatch
+):
+    source_id = "github/astral-sh/uv"
+    private_error = "private upstream failure detail"
+    retry_started = asyncio.Event()
+    retry_allowed = asyncio.Event()
+
+    async def wait_before_retry(delay):
+        assert delay == get_feed(source_id).every
+        retry_started.set()
+        await retry_allowed.wait()
+
+    monkeypatch.setattr(
+        _http,
+        "asyncio",
+        SimpleNamespace(timeout=asyncio.timeout, sleep=wait_before_retry),
+    )
+    mock_source(
+        monkeypatch,
+        "https://api.github.com/repos/astral-sh/uv/releases?per_page=15",
+        [
+            (None, httpx2.ReadError(private_error)),
+            (None, snapshot('"baseline"', [gh_release(1, 19)])),
+        ],
+    )
+
+    server = Croncierge(tmp_path / "catalog.db")
+    async with asyncio.timeout(5), Client(server) as host:
+        await host.call_tool(
+            "create_feed",
+            {"name": "uv", "type": "catalog", "config": {"source": source_id}},
+        )
+        await retry_started.wait()
+        retrying = (await host.call_tool("get_feed", {"name": "uv"})).structured_content
+        assert retrying is not None
+        assert retrying["status"] == "active"
+        assert retrying["check"] == {"status": "retrying", "last_success_at": None}
+        assert private_error not in str(retrying)
+
+        retry_allowed.set()
+        while True:
+            recovered = (
+                await host.call_tool("get_feed", {"name": "uv"})
+            ).structured_content
+            assert recovered is not None
+            if recovered["check"]["status"] == "ok":
+                break
+
+        assert recovered["status"] == "active"
+        assert datetime.fromisoformat(recovered["check"]["last_success_at"]).tzinfo
+        history = (
+            await host.call_tool("list_events", {"feed": "uv"})
+        ).structured_content
+        assert history is not None and history["events"] == []
+
+        await host.call_tool("update_feed", {"name": "uv", "paused": True})
+        paused = (await host.call_tool("get_feed", {"name": "uv"})).structured_content
+        assert paused is not None
+        assert paused["status"] == "paused"
+        assert paused.get("check") is None

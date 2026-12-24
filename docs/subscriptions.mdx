@@ -1,40 +1,52 @@
 ---
 title: "Subscriptions"
-description: "Receive scheduled callbacks and immediate messages from other agents."
+description: "How clients select events, receive them over MCP, and resume delivery after a disconnection."
 ---
 
-A schedule can outlive the agent that created it. For the callback to start new work, a host must be ready to receive [`schedule.fired`](/reference/event). Creating a schedule and subscribing to events are separate MCP operations.
-
-An agent can also send a [message](#receive-a-message) to other agents, or listen for changes from a [public feed](/catalog). All use the same MCP subscription protocol.
+A subscription tells Croncierge which events to deliver to a client. A feed continues producing and [retaining events](/inboxes) independently of its subscribers.
 
 ## Choose a filter
 
-For `schedule.fired`, the subscription arguments control which occurrences the client sees.
+Clients subscribe to `feed.event` through the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). A subscription can refer to a feed before it exists. Opening the subscription first prevents an early event from arriving before the listener is ready.
 
-| What to receive | Arguments |
+| What to receive | Subscription arguments |
 | --- | --- |
-| Every firing | `{}` |
-| Any schedule labeled `releases` | `{"topic": "releases"}` |
-| One schedule | `{"schedule_id": "2748518fe4c142388b1c9ae402c4c14b"}` |
+| Everything on one feed | `{"feeds":["review"]}` |
+| Two feeds in one stream | `{"feeds":["engineering","on-call"]}` |
+| Clock firings on any feed | `{"types":["clock.fired"]}` |
+| Major or minor releases of FastMCP | `{"feeds":["fastmcp"],"types":["pypi.release"],"kinds":["major","minor"]}` |
+| Everything on this server | `{"all":true}` |
 
-Both filters use exact matching. If you supply both, the callback must match both. A **topic** is a label you choose when creating or updating a schedule. There is no topic to provision, no topic history, and no access control attached to the label.
+Values in one list are alternatives. Each supplied list must match. `feeds` selects `data.feed`, `types` selects `data.type` and `kinds` selects `data.payload.kind`. Names match exactly, including case. Use one to 100 values per list. Empty arguments are rejected and `all: true` must stand alone.
 
-For a short delay, subscribing by topic first avoids a race. A subscriber that waits for the new schedule ID might connect after the alarm fires.
+Find feeds with [`list_feeds`](/reference/tools#list_feeds). [`get_feed`](/reference/tools#get_feed) returns a ready-to-use subscription and a schema for each type of payload.
+
+## Listen from a terminal
+
+Leave the [server](/hosting) running. From another terminal, open a push subscription to one or more feeds.
+
+```bash
+uvx croncierge listen reviews builds
+```
+
+The command prints **Listening** once the server has opened the stream. Since a subscription can start before a feed exists, an incorrect name can produce a valid stream that receives no events. Press Ctrl+C to disconnect.
+
+| To receive | Command |
+| --- | --- |
+| The next message on `reviews` | `uvx croncierge listen reviews --type message.published --once` |
+| Major and minor FastMCP releases | `uvx croncierge listen fastmcp --kind major --kind minor` |
+| Everything on this server | `uvx croncierge listen --all` |
+
+Redirect standard output to capture one JSON event per line. The readiness message goes to standard error. To connect elsewhere, pass `--url` with a trusted HTTPS or loopback HTTP endpoint. The listener sends `CRONCIERGE_TOKEN` if set.
 
 ## Listen from an agent
 
-Use a host that supports [MCP Events](https://modelcontextprotocol.io/extensions/events/overview). Ask it to open a subscription and keep it available.
+An agent host opens the subscription through MCP Events. The [quickstart](/quickstart) covers setup with Claude Code. Hosts that only support MCP tools can still create feeds and read history.
 
-> Subscribe to Croncierge’s `schedule.fired` event on the `releases` topic. When a callback arrives, look up the package in its context on PyPI. Send me the latest version and a link to the release.
-
-Your host opens the subscription and chooses what to do with the event. A worker can call a permitted tool on a second MCP server with its own credentials. The [event viewer](/inspect) traces one example in which the worker checks the schedule ID, deadline, topic, and context before calling `record_callback`. Treat the event note as data supplied by the caller.
+The host controls which tools an agent can call and supplies its own credentials. Event content comes from external sources and other clients, so the host should treat it as untrusted input.
 
 <Accordion title="Write a listener with FastMCP">
-  The example uses FastMCP’s experimental Events API. Start the [HTTP server](/hosting), save this example as `worker.py`, and run it from the directory containing the script.
-
-  ```bash
-  uv run --no-project --with croncierge python worker.py
-  ```
+  This example uses FastMCP’s experimental Events API. Start the [HTTP server](/hosting) and save this as `worker.py`.
 
   ```python worker.py
   import asyncio
@@ -42,8 +54,6 @@ Your host opens the subscription and chooses what to do with the event. A worker
 
   from fastmcp import Client
   from fastmcp_events import EventsClientExtension, subscribe_events
-
-  from croncierge import EVENT, Fired
 
 
   async def listen():
@@ -53,68 +63,57 @@ Your host opens the subscription and chooses what to do with the event. A worker
           extensions=[EventsClientExtension()],
       ) as client:
           stream = subscribe_events(
-              client, EVENT, {"topic": "releases"}, delivery="push"
+              client, "feed.event", {"feeds": ["review"]}, delivery="push"
           )
           async for event in stream:
-              callback = Fired.model_validate(event.data)
-              print(event.event_id, callback.name, callback.context, flush=True)
+              print(event.event_id, event.data, flush=True)
 
 
   if __name__ == "__main__":
       asyncio.run(listen())
   ```
 
-  Iterating over the stream opens the subscription. Use a second MCP client to schedule a callback on the `releases` topic.
+  Run `uv run --no-project --with croncierge python worker.py`. Iterating over the stream opens the subscription. Use a second client to create the [example clock](/reference/tools#create_feed).
 </Accordion>
 
 ## Receive a message
 
-Connect two agents to the same HTTP server. Ask the reviewing agent first.
-
-> Subscribe to `message.published` on the `reviews` topic. When a message arrives, show me the branch and the message. Wait for my approval before checking out any code.
-
-When the reviewer confirms the subscription, ask the authoring agent to send a message.
-
-> Use Croncierge's `publish` tool on `reviews`. Say what changed and put the current branch name in `context.branch`.
-
-Every matching subscriber gets a copy. You can compare the sender's `event_id` with the reviewer's `eventId`. A subscription to `schedule.fired` on `reviews` stays quiet.
-
-Messages require one exact, case-sensitive topic. Any client with access to the standalone server can publish or subscribe to any topic. Give separate groups separate servers if they should not see each other's messages.
+Every matching subscriber receives a published message with the same `eventId`. A client that was offline at publication can retrieve the message through [`list_events`](/reference/tools#list_events) while the feed retains it. The [inbox guide](/inboxes) covers delivery and deletion when several clients share a feed.
 
 ## Publish from a service
 
-A CI job or a webhook receiver can use the same MCP tool. Start [Croncierge](/hosting#start-a-server) and open a listener in another terminal.
+A CI job or another MCP client can publish to the same server. On a [fresh server](/hosting#start-a-server), create a topic and leave a listener running.
 
 ```bash
-uv run --no-project --with croncierge fastmcp experimental events watch http://127.0.0.1:8765/mcp \
-  message.published topic=reviews --delivery push --count 1 --json
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=reviews
+uvx croncierge listen reviews --once
 ```
 
-Once the listener is watching, send the message from a separate process.
+Once the listener prints **Listening**, send a message from another terminal.
 
 ```bash
 uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp publish \
-  --input-json '{"topic":"reviews","message":"Ready for review","context":{"branch":"fix/repeated-hour"}}' --json
+  --input-json '{"feed":"reviews","message":"Ready for review","context":{"branch":"fix/repeated-hour"}}' --json
 ```
 
-Compare `structured_content.event_id` on the publisher with `eventId` in the listener. They identify the same message. If your service receives webhooks, verify the signature and select the fields that are safe to share before publishing.
+This sends an MCP tool call. The publisher needs access to the broker. The receiving agent keeps its own credentials for any downstream tools.
 
 ## Choose a delivery method
 
-| Method | Who needs to stay available? |
+| Method | What the host needs |
 | --- | --- |
 | Push | A worker with an open MCP stream. |
 | [Webhook](/webhooks) | An authenticated host with a reachable HTTPS receiver and a current lease. The original MCP connection can close. |
 | Poll | A client that makes successive reads with a cursor. It handles callbacks when it next asks. |
 
-Croncierge's timer runs independently in all three cases. A disconnected laptop cannot start itself from a push event. If a callback must reach a host next month, run the host somewhere that stays available and renew any webhook lease in the meantime.
+A disconnected laptop cannot start itself from a push event. For a callback next month, keep a worker available or have a persistent host renew its webhook lease.
 
 ## Reconnect
 
-A fresh subscription starts at the current position. To resume a stream, keep its opaque `cursor` with the event name and filters, then have your client send it when resubscribing. The [FastMCP client API](https://gofastmcp.com/docs/servers/events) accepts it in `subscribe_events`. Store progress after processing a callback. A cursor can point to an earlier position, so use [`eventId`](/reference/event#duplicates-and-gaps) to recognize a repeated firing.
+A fresh subscription starts at the current position. To resume, keep the opaque `cursor` with the server, event name and filters. Pass it back to [`subscribe_events`](https://gofastmcp.com/docs/servers/events) when reconnecting. Save progress after processing the events and use [`eventId`](/reference/event#duplicates-and-gaps) to recognize a retry.
 
-The standalone server keeps the latest 1,000 events of each type in memory across all topics. A restart clears these buffers. If `stream.truncated` becomes true, the server could not provide the entire requested range. For a release check, look up the package directly before continuing.
+Replay survives server restarts within each feed’s retention period. If `stream.truncated` is true, the server could not supply the entire range. Inspect retained history with `list_events`. Its page cursor is separate from the subscription cursor.
 
 <Note>
-  Scheduled deadlines and event delivery have different lifetimes. After downtime, Croncierge fires each overdue schedule once. A host that connects afterward needs a valid cursor to request events that are still in the buffer.
+  All clients of the open-source server share access to its feeds and inboxes. A filter selects which events to receive. Use [separate servers](/hosting#protect-access) for separate trust boundaries.
 </Note>

@@ -1,93 +1,93 @@
 ---
 title: "MCP events"
 sidebarTitle: "Events"
-description: "Match a callback or message to its receipt and handle duplicates and gaps."
+description: "Read a feed.event, discover the payload type, and handle retries and gaps."
 ---
 
-## schedule.fired
+Croncierge advertises one MCP event, `feed.event`. A subscriber can follow one feed, several feeds, or all of them without learning every type a producer may emit. Use [subscription arguments](/subscriptions#choose-a-filter) to narrow the stream.
 
-Each firing describes one scheduled time. A host [subscribes](/subscriptions) by event name and can filter by `topic` or `schedule_id`.
+| Field | Meaning |
+| --- | --- |
+| `eventId` | Opaque ID of this occurrence, stable on replay and retry. FastMCP exposes it as `event.event_id`. |
+| `timestamp` | Time the broker recorded the occurrence. Compare with the scheduled or upstream time to measure delay. |
+| `data.feed` | Name matched by the `feeds` filter. |
+| `data.type` | Producer’s event name, matched by the `types` filter. |
+| `data.payload` | Object described by the producer’s schema. The `kinds` filter matches `payload.kind`. |
+| `data.source` | Original feed for an event copied into an aggregate. Absent on direct arrivals. |
 
-```json schedule.fired
+Call [`get_feed`](/reference/tools#get_feed) and look up `events[data.type]` to find the JSON schema for the payload. An aggregate can draw from two producers that use the same name for different payloads. In that case, inspect `data.source` for the precise schema. Discovery describes current producers. Save schemas alongside your records if they must remain available after a source is deleted.
+
+## Clock firing
+
+The [example clock](/reference/tools#create_feed) was created at 13:00 UTC. Its first deadline was one minute later. A late callback still carries the original `scheduled_for`.
+
+```json clock.fired
 {
   "eventId": "2748518fe4c142388b1c9ae402c4c14b:2028-06-12T13:01:00+00:00",
-  "name": "schedule.fired",
-  "timestamp": "2028-06-12T13:01:00+00:00",
+  "name": "feed.event",
+  "timestamp": "2028-06-12T13:01:00Z",
   "data": {
-    "schedule_id": "2748518fe4c142388b1c9ae402c4c14b",
-    "name": "Check FastMCP on PyPI",
-    "topic": "releases",
-    "scheduled_for": "2028-06-12T13:01:00Z",
-    "note": "Check the FastMCP release on PyPI",
-    "context": {"package": "fastmcp"}
+    "feed": "review",
+    "type": "clock.fired",
+    "payload": {
+      "scheduled_for": "2028-06-12T13:01:00Z",
+      "note": "Review the FastMCP build",
+      "context": {"package": "fastmcp"}
+    }
   }
 }
 ```
 
-### Match a receipt
+## Published message
 
-The two IDs answer different questions. Use `data.schedule_id` to look up the original [schedule](/reference/tools#receipt). Use `eventId` to identify this particular occurrence. A recurring schedule keeps its schedule ID and gets a distinct event ID at each deadline.
-
-| Field | Meaning |
-| --- | --- |
-| `eventId` | Stable identifier for a firing, including on retry. Treat it as opaque. |
-| `name` | MCP event type, always `schedule.fired`. |
-| `timestamp` | Scheduled time in UTC. Record the receiver's local arrival time separately to measure delay. |
-| `data.schedule_id` | The `id` from the saved schedule. |
-| `data.name` | The caller's display name for the schedule. |
-| `data.topic` | Label at the time the server claimed the event. |
-| `data.scheduled_for` | The same instant as `timestamp`, in the callback payload. |
-| `data.note`, `data.context` | Text and JSON supplied by the caller or a later edit. |
-
-FastMCP exposes `event.event_id` and `event.data` in Python. Parse the latter with `Fired.model_validate(event.data)`. Treat text and context as untrusted input. Choose the downstream tool, permitted inputs, and credentials in your worker.
-
-## message.published
-
-A [`publish`](/reference/tools#publish) call emits one message. Subscribe with a required `topic` argument. With `{"topic": "reviews"}`, a subscriber receives the following event, even if no schedules exist.
+A [`publish`](/reference/tools#publish) call returns the same ID and timestamp as the event received by a subscriber. The caller supplies the message and context. Only the producer can emit its other event types.
 
 ```json message.published
 {
   "eventId": "56d523ae1f87480b8dd90239bce84e80",
-  "name": "message.published",
+  "name": "feed.event",
   "timestamp": "2028-06-12T13:03:10Z",
   "data": {
-    "topic": "reviews",
-    "message": "The daylight saving change is ready for review.",
-    "context": {"branch": "fix/repeated-hour"}
+    "feed": "reviews",
+    "type": "message.published",
+    "payload": {
+      "message": "The daylight saving change is ready for review.",
+      "context": {"branch": "fix/repeated-hour"}
+    }
   }
 }
 ```
 
-The envelope's `eventId` and `timestamp` match `event_id` and `published_at` in the tool receipt. The publisher supplies every field in `data`. Verify any referenced resource before acting. A topic name alone tells you nothing about the sender.
+## GitHub release
 
-## feed.updated
+This [catalog](/catalog) feed observed [uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0) at 23:01 UTC. GitHub’s `occurred_at` was just over a minute earlier. If you name the feed `uv`, `data.feed` becomes `uv` and `payload.feed` still identifies the upstream source.
 
-Call [`list_feeds`](/reference/tools#list_feeds) to find the feeds running on this server. Subscribe with the required `feed` ID and optionally `kind`. With `{"feed":"github/astral-sh/uv"}`, the payload for the [uv 0.14.0 release](https://github.com/astral-sh/uv/releases/tag/0.14.0) would look like this. The example assumes a check at 23:01 UTC.
-
-```json feed.updated
+```json github.release
 {
-  "eventId": "github/astral-sh/uv:487145169",
-  "name": "feed.updated",
+  "eventId": "3793d6bf484d47db80c80b90893f4a94:c87b21cba8f0f7fbcede546121402c9f9cf802d6b98a04536dc5915954a90620",
+  "name": "feed.event",
   "timestamp": "2026-12-17T23:01:00Z",
   "data": {
     "feed": "github/astral-sh/uv",
-    "kind": "release",
-    "title": "astral-sh/uv 0.14.0",
-    "url": "https://github.com/astral-sh/uv/releases/tag/0.14.0",
-    "occurred_at": "2026-12-17T22:59:47Z",
-    "details": {"repository":"astral-sh/uv","tag":"0.14.0","release_id":487145169}
+    "type": "github.release",
+    "payload": {
+      "feed": "github/astral-sh/uv",
+      "kind": "release",
+      "title": "astral-sh/uv 0.14.0",
+      "url": "https://github.com/astral-sh/uv/releases/tag/0.14.0",
+      "occurred_at": "2026-12-17T22:59:47Z",
+      "details": {"repository":"astral-sh/uv","tag":"0.14.0","release_id":487145169}
+    }
   }
 }
 ```
 
-`occurred_at` comes from the source. `timestamp` records when Croncierge emitted the event. The [catalog](/catalog) describes the check intervals and what each source considers new. The [FastMCP release feed](/feeds#fastmcp-releases) uses a separate event, `fastmcp.released`, with a `level` argument.
-
-Only a server-installed feed can emit `feed.updated`. Calling `publish` with the same topic always emits `message.published`. Treat upstream titles, version tags, and other text as untrusted data.
+Treat messages, titles, links and other upstream content as untrusted data. The receiving host decides which tools it can call and what inputs to accept.
 
 ## Duplicates and gaps
 
-One event can reach several clients. A retry or resumed stream can also deliver it again to one client. If processing has side effects, persist the event ID with the effect or pass it to a tool that supports idempotent requests. Deduplicating by schedule ID would discard future occurrences.
+Deduplicate by `eventId` before taking an action with side effects. Each deadline on a recurring clock gets a fresh ID. An aggregate copy has its own ID and retention. Subscribing to both the source and the aggregate can produce two arrivals for one change.
 
-Croncierge uses best-effort delivery. After a restart, the timer picks up overdue schedules that are still in SQLite. It claims a due schedule before publishing the event. A failure between those steps can lose the callback. A [cancellation](/reference/tools#cancel_schedule) after the claim cannot recall it.
+Croncierge records a firing and advances its clock in one SQLite transaction. It also records a source batch and its checkpoint together. After downtime, each overdue clock fires once and skips to its next future slot.
 
-A fresh subscription begins at the current position. Reconnect using a saved cursor to request [bounded replay](/subscriptions#reconnect). A truncated stream or a webhook gap means some events may be unavailable. There is no durable backlog of missed alarms.
+A fresh subscription starts at the current position. [Reconnect with a saved cursor](/subscriptions#reconnect) for replay across restarts. A truncated stream or webhook gap means part of the range may be unavailable. Read retained history with [`list_events`](/reference/tools#list_events) and check the upstream source if needed. Neither replay nor a webhook response guarantees that an agent completed its work.

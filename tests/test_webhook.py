@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from support import serve
 
-from croncierge import EVENT, AllowedWebhooks, create_server
+from croncierge import FEED_EVENT, AllowedWebhooks, create_server
 from croncierge.webhooks import encrypted_store
 
 
@@ -67,16 +67,16 @@ async def test_signed_lease_survives_renewal_restart_and_retry(tmp_path, overdue
                 target = origin + "/receive"
                 lease = await subscribe_webhook(
                     host,
-                    EVENT,
-                    {"topic": "work"},
+                    FEED_EVENT,
+                    {"feeds": ["test"]},
                     url=target,
                     secret=secret,
                     ttl_ms=1500,
                 )
                 renewed = await subscribe_webhook(
                     host,
-                    EVENT,
-                    {"topic": "work"},
+                    FEED_EVENT,
+                    {"feeds": ["test"]},
                     url=target,
                     secret=secret,
                     ttl_ms=40000,
@@ -90,8 +90,8 @@ async def test_signed_lease_survives_renewal_restart_and_retry(tmp_path, overdue
                 )
             async with Client(url + "/mcp", auth=token) as caller:
                 await caller.call_tool(
-                    "create_schedule",
-                    {"name": "test", "topic": "work", "when": "in 3s"},
+                    "create_feed",
+                    {"name": "test", "type": "clock", "config": {"when": "in 3s"}},
                 )
         for path in (tmp_path / "leases").rglob("*"):
             if path.is_file():
@@ -105,7 +105,8 @@ async def test_signed_lease_survives_renewal_restart_and_retry(tmp_path, overdue
         assert len(received) == 2
         assert received[0][0] == received[1][0]
         assert received[0][1]["eventId"] == received[1][1]["eventId"]
-        assert received[1][1]["data"]["name"] == "test"
+        assert received[1][1]["data"]["feed"] == "test"
+        assert received[1][1]["data"]["type"] == "clock.fired"
 
 
 @pytest.mark.parametrize(

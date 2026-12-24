@@ -1,34 +1,41 @@
 ---
-title: "Schedules"
+title: "Clock feeds"
+sidebarTitle: "Schedules"
 description: "Choose between a delay, a local time, a fixed interval, and a calendar rule."
 ---
 
-The question to ask first is whether you care about **elapsed time** or **the clock on the wall**. A health check every 24 hours should stay evenly spaced. A daily report at 09:00 should stay at nine when daylight saving time changes.
+A clock feed emits `clock.fired` at each deadline. Choose an interval for **elapsed time** and cron for **local time**. A check every 24 hours stays evenly spaced. A daily report at 09:00 stays at nine when daylight saving time changes.
 
-You can try any rule with [`preview_schedule`](/reference/tools#preview_schedule). It returns up to three upcoming times without saving anything. The examples below are MCP tool arguments.
+All four examples use [`create_feed`](/reference/tools#create_feed). Set `preview` to `true` to see up to three deadlines without saving anything. For a short delay, [subscribe](/subscriptions) to the feed name first.
 
 ## One-time alarms
 
-Use a delay when the starting point is the call itself. The server measures the delay from its own clock. To check for a release one minute from now, use `in 1m`.
+Use a delay when the starting point is the call itself. The server measures the delay from its own clock. To review a build one minute from now, use `in 1m`.
 
-```json create_schedule
+```json create_feed
 {
-  "name": "Check FastMCP on PyPI",
-  "when": "in 1m",
-  "topic": "releases",
-  "note": "Check the FastMCP release on PyPI",
-  "context": {"package": "fastmcp"}
+  "name": "review",
+  "type": "clock",
+  "config": {
+    "when": "in 1m",
+    "note": "Review the FastMCP build",
+    "context": {
+      "package": "fastmcp"
+    }
+  }
 }
 ```
 
 For a specific appointment, give an ISO date and time. Include an offset, such as `2028-06-12T09:00:00-04:00`, or name the [IANA time zone](https://www.iana.org/time-zones) that defines the local time.
 
-```json create_schedule
+```json create_feed
 {
-  "name": "Open the release window",
-  "when": "2028-06-12T09:00",
-  "timezone": "America/New_York",
-  "topic": "releases"
+  "name": "release-window",
+  "type": "clock",
+  "config": {
+    "when": "2028-06-12T09:00",
+    "timezone": "America/New_York"
+  }
 }
 ```
 
@@ -40,14 +47,19 @@ For a check every five minutes for the next hour, pass `when="every 5m"` and `un
 
 An interval follows a steady cadence. Without `start`, `every 10m` first fires ten minutes from creation. With a future `start`, the first callback is **at** that instant. A past start anchors the cadence to the first aligned time still in the future.
 
-To check for a release at 09:00, 09:10, and 09:20, use an inclusive end time. Once the final callback fires, the schedule leaves the agenda.
+To check a build at 09:00, 09:10, and 09:20, use an inclusive end time. Once the final callback fires, the feed is marked `completed`. A clock created with `create_feed` disappears when its last retained event expires. An inbox stays until you delete it.
 
-```json preview_schedule
+```json create_feed
 {
-  "when": "every 10m",
-  "start": "2028-06-12T09:00",
-  "until": "2028-06-12T09:20",
-  "timezone": "America/New_York"
+  "name": "build-check",
+  "type": "clock",
+  "config": {
+    "when": "every 10m",
+    "start": "2028-06-12T09:00",
+    "until": "2028-06-12T09:20",
+    "timezone": "America/New_York"
+  },
+  "preview": true
 }
 ```
 
@@ -57,10 +69,15 @@ Both `in` and `every` accept a positive whole number with one unit. Use `s` for 
 
 Use five-field cron for a routine that follows a local calendar. Supply the minute, hour, day of month, month, and day of week in that order. Cron requires a named `timezone`. Both `start` and `until` are optional inclusive limits on matching times.
 
-```json preview_schedule
+```json create_feed
 {
-  "when": "0 9 * * 1-5",
-  "timezone": "America/New_York"
+  "name": "weekday-report",
+  "type": "clock",
+  "config": {
+    "when": "0 9 * * 1-5",
+    "timezone": "America/New_York"
+  },
+  "preview": true
 }
 ```
 
@@ -70,18 +87,19 @@ Croncierge uses [CronSim](https://github.com/cuu508/cronsim) for calendar math. 
 
 ## Change a schedule
 
-Keep `schedule.id` from the creation receipt. You can also find it with [`list_schedules`](/reference/tools#list_schedules). The ID stays the same when you edit the schedule.
+Pass the clock’s name to [`update_feed`](/reference/tools#update_feed). Find existing clocks with [`list_feeds`](/reference/tools#list_feeds) and `{"type":"clock"}`.
 
-| Goal | What to send |
+| Goal | Fields to send alongside `name` |
 | --- | --- |
-| Take a break | `update_schedule` with `paused: true` until you are ready |
-| Resume | `update_schedule` with `paused: false` to continue at the next future slot |
-| Delay the next call | `update_schedule` with `snooze_until` set to `in 30m` or an ISO time |
-| Change the cadence | Cancel the old schedule and create a new one |
-| Stop completely | `cancel_schedule` with the ID |
+| Pause | `{"paused":true}` |
+| Resume at the next future slot | `{"paused":false}` |
+| Delay the next call | `{"snooze_until":"in 30m"}` |
+| Change the cadence | `{"config":{"when":"every 15m"}}` |
 
-Snoozing a 09:10 callback until 09:17 on a ten-minute schedule gives you a callback at 09:17 and another at 09:20. Snoozing also resumes a paused schedule. If a one-time alarm passes while paused, give it a future snooze time or cancel it.
+Snoozing a 09:10 callback until 09:17 on a ten-minute schedule gives you a callback at 09:17 and another at 09:20. Snoozing also resumes a paused clock. If a one-time alarm passes while paused, give it a future snooze time or delete it.
 
-If a callback has already arrived, create a new one-time alarm with `when="in 10m"` and the same topic to ask again in ten minutes. A delivered one-time alarm has no remaining deadline to edit. A recurring schedule keeps its usual timing.
+A completed clock has no remaining deadline to edit. To ask again in ten minutes, create a new clock with a fresh name and `when="in 10m"`.
 
-A cancellation removes future deadlines. The worker can still receive an event that Croncierge had already claimed for delivery.
+A [clock declared in Python](/feeds) stays completed even after its events expire. Restarting a server with the same declaration and database cannot rearm it. Delete the feed to let a subsequent declaration schedule it again.
+
+Use [`delete_feed`](/reference/tools#delete_feed) to cancel all future firings and delete that clock’s history. Any event already in transit may still arrive. Copies in other feeds remain.

@@ -11,7 +11,7 @@ from fastmcp import Client
 async def main():
     request = json.load(sys.stdin)
     async with Client(sys.argv[1], auth=os.getenv("CRONCIERGE_TOKEN")) as caller:
-        result = await caller.call_tool("create_schedule", request)
+        result = await caller.call_tool("create_feed", request)
         print(json.dumps(result.structured_content), flush=True)
 
 

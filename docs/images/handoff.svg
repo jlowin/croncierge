@@ -30,12 +30,12 @@
     <circle cx="110" cy="160" r="6"/>
   </g>
   <text x="487" y="91">Subscribe</text>
-  <text x="234" y="145">Check PyPI at 09:00</text>
+  <text x="234" y="145">Clock for 09:00</text>
   <text x="110" y="217">Caller exits</text>
   <g class="code">
     <text x="53" y="166">08:00</text>
     <text x="53" y="252">09:00</text>
-    <text x="487" y="230">schedule.fired</text>
+    <text x="487" y="230">feed.event</text>
   </g>
   <path d="M102 246H336" stroke="var(--line)" stroke-width="2" stroke-dasharray="3 6"/>
   <g transform="translate(340 218) scale(1.4)">

@@ -1,40 +1,46 @@
 ---
 title: "Wake-up calls for agents."
 sidebarTitle: "Welcome"
-description: "Croncierge is an MCP-native event broker for scheduled callbacks, topic messages, and feeds."
+description: "Croncierge is an open-source event broker for AI agents. It uses MCP Events to deliver scheduled callbacks, messages between agents, and updates from external systems."
 ---
 
-Your team cuts a release at 09:00. At 08:00, your agent books a callback for the start of the release window. It includes the package name in the request and exits.
+An MCP tool call gives a client a way to request information or initiate an action. The [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) allows a server to notify a subscribed client independently of a tool call.
 
-At 09:00, a subscribed agent receives [`schedule.fired`](/reference/event). With web access, it checks the version currently on PyPI so you have a record of what was available before the rollout.
+Croncierge implements both sides of that interaction in a standalone [FastMCP](https://gofastmcp.com/docs/servers/events) server. Clients use [MCP tools](/reference/tools) to configure event sources and publish messages. The server maintains those sources across client sessions and delivers events to subscribers as they occur.
 
-<img width="704" src="/images/handoff.svg" alt="A worker subscribes to releases. At 08:00 the caller schedules a check for 09:00 and exits. At 09:00 Croncierge sends schedule.fired to the worker." />
+## Feeds
 
-## Who gets the callback?
+A **feed** is a named source of events. Its type determines what produces an event. A [clock](/schedules) emits one at each scheduled time, while a [topic](/inboxes) emits one whenever a client publishes a message. The [catalog](/catalog) provides integrations with external sources, including software registries and service status pages.
 
-The caller sets a [schedule](/schedules) with an MCP tool. It can specify a delay, a date and time, a fixed interval, or a cron expression. Each time the schedule fires, Croncierge includes the caller’s note and context in an MCP event using [FastMCP](https://gofastmcp.com/docs/servers/events) and the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview).
+Each feed runs independently of its subscribers. When several clients follow the same external source, Croncierge checks it once per interval and distributes the results to all matching subscribers.
 
-The receiving client chooses a [subscription](/subscriptions). In this example it listens to the `releases` topic, so it can handle callbacks about multiple releases. It can also listen to a single schedule or every schedule it can access.
+## Subscriptions
 
-While it is running, Croncierge keeps time even when nobody is connected. To act on a callback automatically, you need a listening worker or a host with an active [webhook](/webhooks). That host decides which tools to call and holds the credentials they need.
+A **subscription** selects the events a client wants to receive. Croncierge exposes one MCP event, [`feed.event`](/reference/event), so a single subscription can combine several feeds. Each event identifies the feed and the producer’s event type, which determines the schema of its payload.
 
-## What if the author knows when the work is ready?
+The client that creates a feed and the client that receives its events can be different processes. In the diagram, a worker opens a subscription before a second client schedules a callback. The caller exits an hour before delivery.
 
-The agent preparing a change can [publish a message](/subscriptions#receive-a-message) as soon as it opens a pull request. Every agent subscribed to `message.published` on the chosen topic receives the same summary. The author only needs to know the topic.
+<img width="704" src="/images/handoff.svg" alt="A worker subscribes. At 08:00 the caller sets a clock for 09:00 and exits. Croncierge sends the event to the worker at 09:00." />
 
-If you don't know when the release will ship, [subscribe to a feed](/catalog). Croncierge can watch PyPI for a new FastMCP version, GitHub for a uv release, or a service status page for the resolution of an incident.
+For immediate delivery, the receiving host maintains a [push stream](/subscriptions) or renews a [webhook subscription](/webhooks). The host decides how to handle each event and supplies any credentials needed to call other tools.
+
+## History and inboxes
+
+A subscription opened without a [resume cursor](/subscriptions#reconnect) starts with future events. Clients can retrieve earlier events with [`list_events`](/reference/tools#list_events), even if no subscriber was connected when they occurred.
+
+By default, Croncierge keeps 24 hours of history. A feed configured as an [inbox](/inboxes) retains each event until someone deletes it. An aggregate feed can keep its own copies of events from several sources, with a retention policy independent of the originals.
 
 <Columns cols={2}>
-  <Card title="Connect your agent" icon="play" href="/quickstart">
-    Start the server with `uvx croncierge` and ask your agent to schedule a callback.
+  <Card title="Quickstart" icon="play" href="/quickstart">
+    Run the server and verify delivery of a scheduled callback.
   </Card>
-  <Card title="Receive events" icon="bell" href="/subscriptions">
-    Choose a topic, follow one schedule, or listen to the whole agenda.
+  <Card title="Event viewer" icon="bell" href="/inspect">
+    Trace a callback through two local MCP servers.
   </Card>
-  <Card title="Run your own server" icon="server" href="/hosting">
-    Save schedules in SQLite and control access with FastMCP.
+  <Card title="Feed catalog" icon="rss" href="/catalog">
+    Configure a built-in integration through MCP.
   </Card>
-  <Card title="Inspect a callback" icon="code" href="/inspect">
-    Watch the caller disconnect and follow the event from the scheduler to a second server.
+  <Card title="Python API" icon="code" href="/feeds">
+    Implement a custom feed or forward events from another MCP server.
   </Card>
 </Columns>

@@ -3,7 +3,7 @@ title: "Inspect a callback"
 description: "Watch the caller exit, inspect the event a worker receives, and find the copy saved by a second MCP server."
 ---
 
-The event viewer lets you inspect a callback without connecting an AI agent. It starts two local MCP servers and a worker. You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The first run installs the locked dependencies. The viewer needs no API keys or model provider.
+The event viewer starts two local MCP servers and a worker to trace a callback from scheduling through delivery. It requires Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) and runs without an AI model or API key.
 
 ```bash
 git clone https://github.com/jlowin/croncierge.git
@@ -15,42 +15,42 @@ uv run --locked croncierge dev demo
 
 The terminal prints two local MCP addresses. Croncierge keeps the schedule. A separate review inbox offers one tool, `record_callback`. The browser opens once a client has discovered tools on both servers.
 
-Enter “Check the FastMCP release on PyPI” and choose **Wake me in 8s**. Use the arrow beside the button to change the delay.
+Enter “Review the FastMCP build” and choose **Wake me in 8s**. Use the arrow beside the button to change the delay.
 
 <Frame>
-  <img src="/images/live-callback.png" alt="The viewer shows the caller exiting, then the worker receiving the FastMCP release callback and saving it to the inbox." />
+  <img src="/images/live-callback.png" alt="The viewer shows the caller exiting, then the worker receiving the build review callback and saving it to the inbox." />
 </Frame>
 
 <Steps>
   <Step title="Find the subscription">
-    Expand **Worker connected** to see what the worker discovered on each server. **Subscribed to schedule.fired** shows the topic for this run and the cursor FastMCP returned.
+    Expand **Worker connected** to see what the worker discovered on each server. **Subscribed to feed.event** shows the two feed names for this run and the cursor FastMCP returned.
   </Step>
   <Step title="Watch the caller exit">
-    Compare the process IDs in **Wake-up requested** and **Caller exited**. The caller has the server’s receipt and has exited before `schedule.next_at`. The worker stays connected.
+    Compare the process IDs in **Wake-up requested** and **Caller exited**. The caller has the server’s receipt and has exited before `receipt.next_at`. The worker stays connected.
   </Step>
   <Step title="Verify the callback">
-    Expand **Wake-up received**. Match `event.data.schedule_id` to `receipt.schedule.id` in **Caller exited**. Choose **Copy receipt path**, then open the JSON file in `.croncierge/demo/`. The worker read that file back and checked it against the entire event. This local exercise saves a receipt. In the [quickstart](/quickstart), the receiving agent uses web access to check PyPI.
+    Expand **Wake-up received**. Match `event.data.feed` to `receipt.name` and `event.data.payload.scheduled_for` to `receipt.next_at` in **Caller exited**. Choose **Copy receipt path**, then open the JSON file in `.croncierge/demo/`. The worker read that file back and checked it against the entire event. The second server writes the receipt. An [inbox feed](/inboxes) serves a different purpose. It keeps a copy inside Croncierge for clients that return later.
   </Step>
 </Steps>
 
 ## Run two schedules
 
-Choose **Ping every 5s**. Each ping has the same schedule ID and a new event ID. Pause the pings and request a wake-up. **View schedules** runs `list_schedules` for the viewer’s topic. You should see the paused ping and the pending wake-up.
+Choose **Ping every 5s**. Each ping has the same feed name and a new event ID. Pause the pings and request a wake-up. **View schedules** calls `get_feed` for each active clock. The result should include the paused ping and the pending wake-up.
 
 Choose **+10s** to move the wake-up ten seconds later, or **Cancel** to remove it. **Resume** returns the pings to their original cadence. **Stop** ends the series. The viewer limits pings to five minutes, including time spent paused.
 
 **Summary** follows the worker’s activity. Select a row to inspect the JSON for one step. **Details** expands the trace, including the scheduler’s response when the worker asks for the next ping time.
 
-Reloading or closing the page leaves the worker running. Press Ctrl+C in the terminal to stop the viewer. Its temporary schedule database goes away. The inbox files stay on disk.
+Reloading or closing the page leaves the worker running. Press Ctrl+C in the terminal to stop the viewer. When the viewer starts its own server, it discards the temporary database on exit. An existing server keeps running. The receipt files stay on disk in both cases.
 
 <Accordion title="Running without a browser">
   Use `--no-open` to print the viewer URL, or `--once` to run a complete handoff and write one JSON object per stage to standard output. The final `saved` record contains the path to the file.
 
   ```bash
-  uv run --locked croncierge dev demo --once --delay 10 --note "Check the FastMCP release on PyPI" > trace.jsonl
+  uv run --locked croncierge dev demo --once --delay 10 --note "Review the FastMCP build" > trace.jsonl
   ```
 
-  The viewer accepts 2 to 120 seconds. If the caller takes longer to exit than the delay, the viewer reports a failed handoff. Increase `--delay` so you can observe the interval between exit and delivery.
+  The viewer accepts 2 to 120 seconds. If the caller takes longer to exit than the delay, the viewer reports a failed handoff. A longer `--delay` gives the caller more time to exit before delivery.
 </Accordion>
 
 ## Inspect an existing local server
@@ -61,11 +61,11 @@ To use the viewer with a [local HTTP server](/hosting) that is already running, 
 uv run --locked croncierge dev demo --url http://127.0.0.1:8765/mcp
 ```
 
-The viewer creates real schedules on that server. If the viewer is killed or the server is unreachable during shutdown, use `list_schedules` to check for schedules it may have left pending.
+The viewer creates real schedules on that server. If the viewer is killed or the server is unreachable during shutdown, use `list_feeds` with `{"type":"clock"}` to check for clocks it may have left pending.
 
 ## Follow the event in the source
 
-1. [The worker](https://github.com/jlowin/croncierge/blob/main/examples/worker.py) subscribes by topic using FastMCP’s client API and waits on the open stream.
-2. [The caller](https://github.com/jlowin/croncierge/blob/main/examples/caller.py) sends the `create_schedule` MCP tool call and exits after getting a receipt.
-3. [The server](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) registers `schedule.fired` through the [FastMCP Events extension](https://gofastmcp.com/docs/servers/events). At the deadline, the timer claims the due schedule and calls `events.emit` with its event ID and scheduled time. FastMCP delivers the event over the stream using the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview).
+1. [The worker](https://github.com/jlowin/croncierge/blob/main/examples/worker.py) subscribes by feed name using FastMCP’s client API and waits on the open stream.
+2. [The caller](https://github.com/jlowin/croncierge/blob/main/examples/caller.py) sends the `create_feed` MCP tool call and exits after getting a receipt.
+3. [The server](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) registers `feed.event` through [FastMCP](https://gofastmcp.com/docs/servers/events). At the deadline, [the timer](https://github.com/jlowin/croncierge/blob/main/src/croncierge/sqlite.py) saves the firing and advances the clock together. [The broker](https://github.com/jlowin/croncierge/blob/main/src/croncierge/broker.py) wakes the stream and FastMCP delivers the event.
 4. The worker checks the event against the receipt and calls `record_callback` on [the inbox server](https://github.com/jlowin/croncierge/blob/main/examples/inbox.py). Only the worker needs access to the inbox.

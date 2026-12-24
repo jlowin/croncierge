@@ -31,7 +31,11 @@ class Book(Protocol):
     def cancel(self, schedule_id: str) -> bool: ...
 
 
-class SQLiteBook:
+class SQLiteFile:
+    """Connection and single-process ownership shared by both database formats."""
+
+    _schema: str
+
     def __init__(self, path: str | Path):
         self.path = Path(path).expanduser()
         if str(self.path) == ":memory:":
@@ -39,26 +43,8 @@ class SQLiteBook:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db:
-            db.executescript("""
-                PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS schedules (
-                    id TEXT PRIMARY KEY,
-                    topic TEXT NOT NULL,
-                    deadline REAL,
-                    body TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS next_due ON schedules(deadline)
-                    WHERE deadline IS NOT NULL;
-                CREATE TABLE IF NOT EXISTS quarantined_schedules (
-                    id TEXT PRIMARY KEY,
-                    body TEXT NOT NULL,
-                    quarantined_at REAL NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS feed_positions (
-                    name TEXT PRIMARY KEY,
-                    position TEXT NOT NULL
-                );
-            """)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(self._schema)
 
     @contextmanager
     def own_timer(self) -> Generator[None, None, None]:
@@ -88,9 +74,31 @@ class SQLiteBook:
         self, *, write: bool = False
     ) -> Generator[sqlite3.Connection, None, None]:
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            if write:
-                db.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
+
+
+class SQLiteBook(SQLiteFile):
+    _schema = """
+        CREATE TABLE IF NOT EXISTS schedules (
+            id TEXT PRIMARY KEY,
+            topic TEXT NOT NULL,
+            deadline REAL,
+            body TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS next_due ON schedules(deadline)
+            WHERE deadline IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS quarantined_schedules (
+            id TEXT PRIMARY KEY,
+            body TEXT NOT NULL,
+            quarantined_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS feed_positions (
+            name TEXT PRIMARY KEY,
+            position TEXT NOT NULL
+        );
+    """
 
     @staticmethod
     def _save(

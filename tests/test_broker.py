@@ -1,25 +1,23 @@
-"""Exercise topic messages through the public MCP interface."""
+"""Exercise message delivery, aggregation and history over MCP."""
 
 import asyncio
 import json
-from contextlib import AsyncExitStack, aclosing
+from contextlib import aclosing
 from datetime import datetime
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp_events import EventsClientExtension, poll_events_mcp, subscribe_events
-from mcp.shared.exceptions import MCPError
 
-from croncierge import EVENT, create_server
+from croncierge import FEED_EVENT, create_server
 
 MESSAGE_EVENT = "message.published"
-TOPIC = "releases"
 
 
 @pytest.fixture
 def server(tmp_path):
-    return create_server(tmp_path / "agenda.db")
+    return create_server(tmp_path / "broker.db", catalog=False)
 
 
 @pytest.fixture
@@ -28,125 +26,64 @@ async def client(server):
         yield client
 
 
-async def push(client, event_name, filters, stack, tasks):
-    subscription = subscribe_events(client, event_name, filters, delivery="push")
-    stream = await stack.enter_async_context(aclosing(aiter(subscription)))
-    incoming = tasks.create_task(anext(stream))
-    while subscription.cursor is None:
-        if incoming.done():
-            raise AssertionError("Push stream completed before acquiring a cursor")
-        await asyncio.sleep(0.01)
-    return incoming, subscription.cursor
+async def call(client, tool, **arguments):
+    return (await client.call_tool(tool, arguments)).structured_content
 
 
-async def test_publish_push_and_poll_use_exact_topic_with_no_schedules(server, client):
-    async with (
-        Client(server) as publisher,
-        asyncio.timeout(10),
-        AsyncExitStack() as stack,
-        asyncio.TaskGroup() as tasks,
-    ):
-        topic_filter = {"topic": TOPIC}
-        incoming, cursor = await push(client, MESSAGE_EVENT, topic_filter, stack, tasks)
-        case_filter = {"topic": "Releases"}
-        case_cursor = (await poll_events_mcp(client, MESSAGE_EVENT, case_filter)).cursor
-        other = await publisher.call_tool(
-            "publish", {**case_filter, "message": "Wrong case"}
-        )
-        payload = {
-            **topic_filter,
-            "message": "  A release is ready.\n",
-            "context": {"package": "fastmcp", "versions": [4, None, True]},
-        }
-        result = await publisher.call_tool("publish", payload)
-        event = await incoming
-        receipt = result.structured_content
-        assert set(receipt) == {"event_id", "topic", "published_at"}
+async def test_published_envelope_matches_push_and_exact_case_poll(server, client):
+    async with Client(server) as publisher, asyncio.timeout(10):
+        await call(publisher, "create_feed", name="releases")
+        await call(publisher, "create_feed", name="Releases")
+        filters = {"feeds": ["releases"], "types": [MESSAGE_EVENT]}
+        other_filter = {"feeds": ["Releases"]}
+        other_cursor = (await poll_events_mcp(client, FEED_EVENT, other_filter)).cursor
+        subscription = subscribe_events(client, FEED_EVENT, filters, delivery="push")
+        async with (
+            aclosing(aiter(subscription)) as stream,
+            asyncio.TaskGroup() as tasks,
+        ):
+            incoming = tasks.create_task(anext(stream))
+            while subscription.cursor is None:
+                assert not incoming.done()
+                await asyncio.sleep(0.01)
+            cursor = subscription.cursor
+            other = await call(publisher, "publish", feed="Releases", message="Ignored")
+            payload = {
+                "message": "  A release is ready.\n",
+                "context": {"package": "fastmcp", "versions": [4, None, True]},
+            }
+            receipt = await call(publisher, "publish", feed="releases", **payload)
+            event = await incoming
+        assert set(receipt) == {"event_id", "timestamp", "data"}
         assert receipt["event_id"] == event.event_id
-        assert receipt["topic"] == TOPIC
-        assert datetime.fromisoformat(
-            receipt["published_at"]
-        ) == datetime.fromisoformat(event.timestamp)
-        assert event.name == MESSAGE_EVENT and event.data == payload
-        polled = await poll_events_mcp(
-            client, MESSAGE_EVENT, topic_filter, cursor=cursor
+        assert datetime.fromisoformat(receipt["timestamp"]) == datetime.fromisoformat(
+            event.timestamp
         )
+        assert event.name == FEED_EVENT
+        assert (
+            event.data
+            == receipt["data"]
+            == {
+                "feed": "releases",
+                "type": MESSAGE_EVENT,
+                "payload": payload,
+            }
+        )
+        polled = await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
         assert polled.events == [event]
         case_events = await poll_events_mcp(
-            client, MESSAGE_EVENT, case_filter, cursor=case_cursor
+            client, FEED_EVENT, other_filter, cursor=other_cursor
         )
-        assert [item.event_id for item in case_events.events] == [
-            other.structured_content["event_id"]
-        ]
-        assert (await client.call_tool("list_schedules", {})).structured_content == {
-            "result": []
-        }
-
-
-async def test_message_and_schedule_subscriptions_keep_colliding_topics_separate(
-    server, client
-):
-    async with (
-        Client(server) as publisher,
-        asyncio.timeout(10),
-        AsyncExitStack() as stack,
-        asyncio.TaskGroup() as tasks,
-    ):
-        filters = {"topic": TOPIC}
-        message, message_cursor = await push(
-            client, MESSAGE_EVENT, filters, stack, tasks
-        )
-        schedule, schedule_cursor = await push(client, EVENT, filters, stack, tasks)
-        published = await publisher.call_tool(
-            "publish", {**filters, "message": "One-time message"}
-        )
-        created = await publisher.call_tool(
-            "create_schedule", {**filters, "name": "One-time alarm", "when": "in 1s"}
-        )
-        message_event = await message
-        schedule_event = await schedule
-        assert message_event.name == MESSAGE_EVENT
-        assert message_event.event_id == published.structured_content["event_id"]
-        assert message_event.data == {
-            **filters,
-            "message": "One-time message",
-            "context": {},
-        }
-        assert schedule_event.name == EVENT
-        assert (
-            schedule_event.data["schedule_id"]
-            == created.structured_content["schedule"]["id"]
-        )
-        assert (
-            await poll_events_mcp(client, EVENT, filters, cursor=schedule_cursor)
-        ).events == [schedule_event]
-        assert (
-            await poll_events_mcp(client, MESSAGE_EVENT, filters, cursor=message_cursor)
-        ).events == [message_event]
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        {},
-        {"topic": ""},
-        {"topic": "releases space"},
-        {"topic": "r" * 97},
-        {"topic": 1},
-        {"topic": TOPIC, "schedule_id": "unexpected"},
-    ],
-)
-async def test_message_poll_rejects_invalid_topic_filters(client, arguments):
-    with pytest.raises(MCPError):
-        await poll_events_mcp(client, MESSAGE_EVENT, arguments)
+        assert [item.event_id for item in case_events.events] == [other["event_id"]]
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"topic": ""},
-        {"topic": "/releases"},
-        {"topic": "r" * 97},
+        {"feed": ""},
+        {"feed": "/releases"},
+        {"feed": "r" * 97},
+        {"feed": "missing"},
         {"message": ""},
         {"message": " \t\u2003\n"},
         {"message": "x" * 4097},
@@ -156,31 +93,116 @@ async def test_message_poll_rejects_invalid_topic_filters(client, arguments):
     ],
 )
 async def test_publish_rejects_invalid_arguments_without_emitting(client, changes):
-    filters = {"topic": TOPIC}
-    cursor = (await poll_events_mcp(client, MESSAGE_EVENT, filters)).cursor
+    await call(client, "create_feed", name="releases")
+    filters = {"all": True}
+    cursor = (await poll_events_mcp(client, FEED_EVENT, filters)).cursor
     with pytest.raises(ToolError):
-        await client.call_tool("publish", {**filters, "message": "Ready", **changes})
+        await call(
+            client, "publish", **({"feed": "releases", "message": "Ready"} | changes)
+        )
     assert not (
-        await poll_events_mcp(client, MESSAGE_EVENT, filters, cursor=cursor)
+        await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
     ).events
 
 
-async def test_publish_accepts_bounded_unicode_payload_and_independent_repeats(client):
+@pytest.mark.parametrize("destination", ["alarm", "combined", "paused"])
+async def test_only_active_topics_accept_publication(client, destination):
+    await call(client, "create_feed", name="paused")
+    await call(client, "update_feed", name="paused", paused=True)
+    await call(
+        client, "create_feed", name="alarm", type="clock", config={"when": "in 1h"}
+    )
+    await call(
+        client,
+        "create_feed",
+        name="combined",
+        type="aggregate",
+        config={"sources": ["paused"]},
+    )
+    with pytest.raises(ToolError):
+        await call(client, "publish", feed=destination, message="Ready")
+    assert (await call(client, "list_events", feed=destination))["events"] == []
+
+
+async def test_history_pages_independent_repeats_with_bounded_unicode_payload(client):
     topic = "r" * 96
-    # The object is exactly 16 KiB in UTF-8 under the shared context encoding.
+    await call(client, "create_feed", name=topic)
+    await call(client, "create_feed", name="other")
     context = {"text": "é" * 8186}
     assert len(json.dumps(context, ensure_ascii=False).encode()) == 16384
-    arguments = {"topic": topic, "message": "é" * 4096, "context": context}
-    cursor = (await poll_events_mcp(client, MESSAGE_EVENT, {"topic": topic})).cursor
-    first = await client.call_tool("publish", arguments)
-    second = await client.call_tool("publish", arguments)
-    first_receipt, second_receipt = first.structured_content, second.structured_content
-    assert first_receipt["event_id"] != second_receipt["event_id"]
-    events = (
-        await poll_events_mcp(client, MESSAGE_EVENT, {"topic": topic}, cursor=cursor)
-    ).events
-    assert [event.event_id for event in events] == [
-        first_receipt["event_id"],
-        second_receipt["event_id"],
-    ]
-    assert [event.data for event in events] == [arguments, arguments]
+    args = {"feed": topic, "message": "é" * 4096, "context": context}
+    first = await call(client, "publish", **args)
+    second = await call(client, "publish", **args)
+    assert first["event_id"] != second["event_id"]
+    first_page = await call(client, "list_events", feed=topic, limit=1)
+    assert first_page["events"] == [first]
+    cursor = first_page["next_cursor"]
+    assert cursor
+    with pytest.raises(ToolError):
+        await call(client, "list_events", feed="other", after=cursor)
+    next_page = await call(client, "list_events", feed=topic, limit=1, after=cursor)
+    assert next_page == {"events": [second], "next_cursor": None}
+
+
+async def test_aggregate_inbox_keeps_forwarded_event_after_source_deletion(client):
+    await call(client, "create_feed", name="source")
+    await call(client, "publish", feed="source", message="Before aggregation")
+    inbox = await call(
+        client,
+        "create_feed",
+        name="inbox",
+        type="aggregate",
+        inbox=True,
+        config={"sources": ["source"]},
+    )
+    assert inbox["inbox"] is True
+    assert inbox["publishable"] is False
+    assert set(inbox["events"]) == {MESSAGE_EVENT}
+    assert (await call(client, "list_events", feed="inbox"))["events"] == []
+    start = await poll_events_mcp(client, FEED_EVENT, {"feeds": ["inbox"]})
+    original = await call(client, "publish", feed="source", message="Keep this")
+    native = await poll_events_mcp(
+        client, FEED_EVENT, {"feeds": ["inbox"]}, cursor=start.cursor
+    )
+    assert (await client.call_tool("delete_feed", {"name": "source"})).data is True
+    [copy] = (await call(client, "list_events", feed="inbox"))["events"]
+    assert copy["event_id"] != original["event_id"]
+    assert copy["data"] == {**original["data"], "feed": "inbox", "source": "source"}
+    [received] = native.events
+    assert received.event_id == copy["event_id"]
+    assert received.data == copy["data"]
+    for expected in (True, False):
+        deletion = await client.call_tool(
+            "delete_event", {"feed": "inbox", "event_id": copy["event_id"]}
+        )
+        assert deletion.data is expected
+    assert (await call(client, "list_events", feed="inbox"))["events"] == []
+
+
+async def test_delete_event_rejects_regular_feed(client):
+    await call(client, "create_feed", name="regular")
+    event = await call(client, "publish", feed="regular", message="Keep this")
+    with pytest.raises(ToolError):
+        await call(client, "delete_event", feed="regular", event_id=event["event_id"])
+    assert (await call(client, "list_events", feed="regular"))["events"] == [event]
+
+
+async def test_rejects_aggregate_dependencies_that_are_missing_or_cyclic(client):
+    with pytest.raises(ToolError):
+        await call(
+            client,
+            "create_feed",
+            name="a",
+            type="aggregate",
+            config={"sources": ["missing"]},
+        )
+    await call(client, "create_feed", name="a")
+    await call(
+        client, "create_feed", name="b", type="aggregate", config={"sources": ["a"]}
+    )
+    await call(
+        client, "create_feed", name="c", type="aggregate", config={"sources": ["b"]}
+    )
+    with pytest.raises(ToolError):
+        await call(client, "update_feed", name="b", config={"sources": ["c"]})
+    assert (await call(client, "get_feed", name="b"))["config"] == {"sources": ["a"]}

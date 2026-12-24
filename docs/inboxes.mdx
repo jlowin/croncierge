@@ -1,0 +1,76 @@
+---
+title: "Messages and inboxes"
+sidebarTitle: "Messages and inboxes"
+description: "An inbox is a feed that retains its events until they are explicitly deleted."
+---
+
+Agents can exchange messages through a shared feed without running at the same time. The sender publishes a message once, and each recipient can subscribe for immediate delivery or retrieve the message later.
+
+The default retention period is 24 hours. Setting `inbox: true` at creation keeps every entry until a client deletes it or the entire feed. Reading a message, receiving a push event, and accepting a webhook all leave the entry in place.
+
+<Note>
+  Every client on a standalone server can read and manage every inbox. Keep private messages on a [separate server](/hosting#protect-access).
+</Note>
+
+## Publishing a message
+
+The following [`create_feed`](/reference/tools#create_feed) call creates a shared inbox for code review requests. Omitting the feed type selects a topic, which accepts messages from any client connected to [the same server](/hosting).
+
+```json create_feed
+{"name":"reviews","inbox":true}
+```
+
+The sender calls [`publish`](/reference/tools#publish) with a message and optional structured context.
+
+```json publish
+{
+  "feed": "reviews",
+  "message": "The clock now fires once during the repeated hour. The regression test covers New York.",
+  "context": {"branch": "fix/repeated-hour"}
+}
+```
+
+Clients subscribe to `feed.event` with `{"feeds":["reviews"]}`. Croncierge forwards new messages to open streams and active webhooks. Polling clients receive them on their next request.
+
+The sender’s receipt confirms storage and includes the same event ID that subscribers can use to recognize a retry. Croncierge does not track whether anyone has read the message.
+
+## Reading and deleting messages
+
+A new subscription only receives future events. A reviewer joining later can retrieve all retained messages with [`list_events`](/reference/tools#list_events).
+
+```json list_events
+{"feed":"reviews"}
+```
+
+All clients see the same inbox, so several reviewers can read a request independently. Calling [`delete_event`](/reference/tools#delete_event) with the feed name and the returned `event_id` removes the entry for everyone.
+
+## Collect several feeds in one inbox
+
+An aggregate feed keeps its own copies of events from other feeds. The two calls below create a weekday clock and an inbox that collects both clock firings and review requests.
+
+```json create_feed
+{
+  "name": "review-window",
+  "type": "clock",
+  "config": {"when": "0 9 * * 1-5", "timezone": "America/New_York"}
+}
+```
+
+```json create_feed
+{
+  "name": "morning",
+  "type": "aggregate",
+  "config": {"sources": ["reviews", "review-window"]},
+  "inbox": true
+}
+```
+
+Each copy has a new event ID and carries `data.feed = "morning"`. The `data.source` field identifies the original feed. Deleting a copy leaves the original intact.
+
+## Subscription filters and retention
+
+A single subscription with `{"feeds":["reviews","review-window"]}` delivers events from both sources directly. An aggregate is useful when the combined feed needs an independent history. It collects events from the moment of creation, including periods when no reviewer is online.
+
+Subscription filters control delivery to a specific client. A reviewer subscribed with `{"feeds":["morning"],"types":["message.published"]}` receives only review requests, while the inbox continues to record clock firings. Subscribing to both the inbox and its sources can deliver two events for the same change.
+
+A Python server can declare the same inbox with [`Inbox("morning", sources=[reviews, review_window])`](/feeds). To also accept messages directly, add `publishable=True`.

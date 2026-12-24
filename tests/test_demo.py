@@ -15,8 +15,7 @@ import pytest
 from fastmcp import Client
 from support import serve
 
-from croncierge import create_server
-from croncierge.store import SQLiteBook
+from croncierge import FEED_EVENT, SQLiteStore, create_server
 
 DEMO = Path(__file__).parents[1] / "demo.py"
 
@@ -100,14 +99,30 @@ async def test_demo_connects_independent_processes_and_verifies_saved_event(
     assert trace["listening"]["cursor"] is not None
     assert trace["exit"]["pid"] == trace["caller"]["pid"]
     assert trace["exit"]["code"] == 0
-    schedule = trace["exit"]["receipt"]["schedule"]
+    schedule = trace["exit"]["receipt"]
     event = trace["received"]["event"]
     assert datetime.fromisoformat(trace["exit"]["at"]) < datetime.fromisoformat(
         schedule["next_at"]
     )
-    assert event["data"]["schedule_id"] == schedule["id"]
-    assert event["data"]["note"] == note
-    assert event["data"]["context"] == trace["caller"]["request"]["context"]
+    assert re.fullmatch(r"review/[a-f0-9]+/wake", schedule["name"])
+    assert schedule["type"] == "clock"
+    assert trace["listening"]["arguments"] == {
+        "feeds": [schedule["name"], schedule["name"].removesuffix("wake") + "ping"],
+        "types": ["clock.fired"],
+    }
+    request = trace["caller"]["request"]
+    assert request["name"] == schedule["name"] and request["type"] == "clock"
+    assert event["name"] == FEED_EVENT
+    assert event["data"] == {
+        "feed": schedule["name"],
+        "type": "clock.fired",
+        "payload": {
+            "note": note,
+            "context": request["config"]["context"],
+            "scheduled_for": schedule["next_at"],
+        },
+    }
+    assert request["config"]["context"] == schedule["config"]["context"]
     assert event["eventId"] == trace["saved"]["event_id"]
     [path] = (tmp_path / ".croncierge" / "demo").glob("*.json")
     assert Path(trace["saved"]["path"]) == path
@@ -119,13 +134,11 @@ async def test_viewer_cancels_a_pending_call_on_the_actual_scheduler(viewer, tmp
     assert (await viewer.post("/call", json=params)).status_code == 202
     trace = await wait_for(viewer, "exit")
     assert (await viewer.post("/call", json=params)).status_code == 409
-    current = {"schedule_id": trace["exit"]["receipt"]["schedule"]["id"]}
+    run_id = trace["exit"]["receipt"]["config"]["context"]["run_id"]
+    current = {"schedule_id": run_id}
     assert (await viewer.request("DELETE", "/call", json=current)).status_code == 202
     cancelled = await wait_for(viewer, "cancelled")
-    assert (
-        cancelled["cancelled"]["schedule_id"]
-        == trace["exit"]["receipt"]["schedule"]["id"]
-    )
+    assert cancelled["cancelled"]["schedule_id"] == run_id
     assert "received" not in cancelled and "saved" not in cancelled
     assert not list(tmp_path.rglob("*.json"))
 
@@ -146,13 +159,13 @@ async def test_viewer_is_scoped_to_its_own_schedules_and_plan(viewer):
     assert (await viewer.post("/call", content=b"{}")).status_code == 415
     assert (await viewer.post("/call", json={"kind": "ping"})).status_code == 202
     trace = await wait_for(viewer, "exit")
-    schedule = trace["exit"]["receipt"]["schedule"]
+    schedule = trace["exit"]["receipt"]
     assert trace["state"]["interval"] == 5
-    assert schedule["rule"]["interval_seconds"] == 5
-    assert datetime.fromisoformat(schedule["rule"]["until"]) <= (
+    assert schedule["config"]["when"] == "every 5s"
+    assert datetime.fromisoformat(schedule["config"]["until"]) <= (
         datetime.fromisoformat(trace["exit"]["at"]) + timedelta(minutes=5)
     )
-    current = {"kind": "ping", "schedule_id": schedule["id"]}
+    current = {"kind": "ping", "schedule_id": schedule["config"]["context"]["run_id"]}
     assert (
         await viewer.patch("/call", json={**current, "action": "snooze"})
     ).status_code == 400
@@ -161,8 +174,10 @@ async def test_viewer_is_scoped_to_its_own_schedules_and_plan(viewer):
     ).status_code == 202
     listing = (await viewer.post("/schedules")).json()
     [paused] = listing["schedules"]
-    assert paused["paused"] and paused["id"] == schedule["id"]
-    assert listing["request"] == {"topic": trace["listening"]["topic"]}
+    assert paused["status"] == "paused"
+    assert paused["name"] == schedule["name"]
+    assert paused["config"] == schedule["config"]
+    assert listing["request"] == {"names": trace["listening"]["arguments"]["feeds"]}
     assert (await viewer.request("DELETE", "/call", json=current)).status_code == 202
 
     # An old tab must not be able to cancel a replacement ping.
@@ -172,8 +187,12 @@ async def test_viewer_is_scoped_to_its_own_schedules_and_plan(viewer):
         await viewer.request("DELETE", "/call", json={"kind": "ping"})
     ).status_code == 400
     [replacement] = (await viewer.post("/schedules")).json()["schedules"]
-    assert replacement["id"] != schedule["id"]
-    assert not replacement["paused"]
+    assert replacement["name"] == schedule["name"]
+    assert (
+        replacement["config"]["context"]["run_id"]
+        != schedule["config"]["context"]["run_id"]
+    )
+    assert replacement["status"] == "active"
 
 
 @pytest.fixture
@@ -242,7 +261,7 @@ async def test_chrome_shows_a_real_receipt_and_cancels_at_phone_width(
         await expect(page.locator("#connection.live")).to_have_text(
             re.compile(r"127\.0\.0\.1:\d+")
         )
-        await expect(page.get_by_text("Subscribed to schedule.fired")).to_be_visible()
+        await expect(page.get_by_text("Subscribed to feed.event")).to_be_visible()
         assert await page.locator("aside img").evaluate("img => img.naturalWidth > 0")
 
         async def inspect(stage):
@@ -260,8 +279,8 @@ async def test_chrome_shows_a_real_receipt_and_cancels_at_phone_width(
         assert await page.locator("#wakeTime").inner_text()
         exited = await inspect("exit")
         assert exited["code"] == 0
-        schedule = exited["receipt"]["schedule"]
-        assert schedule["note"] == note
+        schedule = exited["receipt"]
+        assert schedule["config"]["note"] == note
 
         # Reloading the observer should reattach to the same worker.
         await page.reload()
@@ -273,7 +292,11 @@ async def test_chrome_shows_a_real_receipt_and_cancels_at_phone_width(
         assert await page.evaluate("window.rings") == 1
         await expect(page.locator("#memo")).to_have_text(note)
         received = await inspect("received")
-        assert received["event"]["data"]["schedule_id"] == schedule["id"]
+        assert received["event"]["data"]["feed"] == schedule["name"]
+        assert (
+            received["event"]["data"]["payload"]["context"]
+            == schedule["config"]["context"]
+        )
         assert datetime.fromisoformat(exited["at"]) < datetime.fromisoformat(
             received["at"]
         )
@@ -292,10 +315,11 @@ async def test_chrome_shows_a_real_receipt_and_cancels_at_phone_width(
         await page.get_by_label("Call back in").select_option("30")
         await page.get_by_role("button", name="Wake me in 30s").click()
         await expect(page.locator("#wakeStatus")).to_be_visible(timeout=30000)
-        before = (await inspect("exit"))["receipt"]["schedule"]
+        before = (await inspect("exit"))["receipt"]
         await page.get_by_role("button", name="Snooze for 10 more seconds").click()
-        after = (await inspect("updated"))["receipt"]["schedule"]
-        assert after["id"] == before["id"]
+        after = (await inspect("updated"))["receipt"]
+        assert after["name"] == before["name"]
+        assert after["config"]["context"] == before["config"]["context"]
         assert datetime.fromisoformat(after["next_at"]) == datetime.fromisoformat(
             before["next_at"]
         ) + timedelta(seconds=10)
@@ -352,8 +376,13 @@ async def test_chrome_overlapping_wake_and_pings_share_a_live_worker(
             for p in (tmp_path / ".croncierge" / "demo").glob("*.json")
         ]
         assert len(records) == len({r["eventId"] for r in records}) == 3
-        pings = [r["data"] for r in records if r["data"]["note"] == "Check deployment."]
-        assert len(pings) == 2 and pings[0]["schedule_id"] == pings[1]["schedule_id"]
+        pings = [
+            record["data"]
+            for record in records
+            if record["data"]["payload"]["note"] == "Check deployment."
+        ]
+        assert len(pings) == 2 and pings[0]["feed"] == pings[1]["feed"]
+        assert pings[0]["payload"]["context"] == pings[1]["payload"]["context"]
         assert not errors
         await browser.close()
 
@@ -361,20 +390,21 @@ async def test_chrome_overlapping_wake_and_pings_share_a_live_worker(
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
 async def test_ctrl_c_cleans_up_only_the_viewer_schedules(tmp_path, monkeypatch):
     monkeypatch.delenv("CRONCIERGE_TOKEN", raising=False)
-    cancel = SQLiteBook.cancel
+    delete = SQLiteStore.delete
 
-    def slow_cancel(book, schedule_id):
+    def slow_delete(store, name, *, expected_id=None):
         # A real server may need longer than subprocess.run's SIGINT grace.
         time.sleep(0.35)
-        return cancel(book, schedule_id)
+        return delete(store, name, expected_id=expected_id)
 
-    monkeypatch.setattr(SQLiteBook, "cancel", slow_cancel)
+    monkeypatch.setattr(SQLiteStore, "delete", slow_delete)
     async with (
         serve(create_server(tmp_path / "external.db").http_app()) as (base, _),
         Client(base + "/mcp") as owner,
     ):
         original = await owner.call_tool(
-            "create_schedule", {"name": "other project", "when": "in 30m"}
+            "create_feed",
+            {"name": "other-project", "type": "clock", "config": {"when": "in 30m"}},
         )
         demo = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -400,13 +430,13 @@ async def test_ctrl_c_cleans_up_only_the_viewer_schedules(tmp_path, monkeypatch)
                     (await http.post("/call", json=params)).raise_for_status()
                 snapshot = (await http.post("/schedules")).json()["schedules"]
                 assert len(snapshot) == 2
-                ping = next(s for s in snapshot if s["name"] == "Ping")
+                ping = next(feed for feed in snapshot if feed["name"].endswith("/ping"))
                 (
                     await http.patch(
                         "/call",
                         json={
                             "kind": "ping",
-                            "schedule_id": ping["id"],
+                            "schedule_id": ping["config"]["context"]["run_id"],
                             "action": "pause",
                         },
                     )
@@ -419,10 +449,10 @@ async def test_ctrl_c_cleans_up_only_the_viewer_schedules(tmp_path, monkeypatch)
                 assert demo.returncode == 0 and b"Traceback" not in output, (
                     output.decode()
                 )
-            after = await owner.call_tool("list_schedules", {})
-            assert after.structured_content["result"] == [
-                original.structured_content["schedule"]
-            ]
+            after = await owner.call_tool("list_feeds", {})
+            [remaining] = after.structured_content["result"]
+            assert remaining["name"] == original.structured_content["name"]
+            assert remaining["next_at"] == original.structured_content["next_at"]
         finally:
             if demo.returncode is None:
                 demo.terminate()

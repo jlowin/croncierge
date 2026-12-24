@@ -1,4 +1,4 @@
-"""Exercise each public tool through the same MCP surface a host sees."""
+"""Exercise each public feed tool through MCP."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -7,184 +7,228 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp_events import EventsClientExtension, list_events
 
-from croncierge import EVENT, create_server
+from croncierge import FEED_EVENT, create_server
 
 
 @pytest.fixture
 async def client(tmp_path):
-    server = create_server(tmp_path / "agenda.db")
-    async with Client(server, extensions=[EventsClientExtension()]) as client:
+    async with Client(
+        create_server(tmp_path / "broker.db"), extensions=[EventsClientExtension()]
+    ) as client:
         yield client
 
 
-async def create(client, **params):
-    args = {"name": "Release review", "when": "every 15m", **params}
-    result = await client.call_tool("create_schedule", args)
-    return result.structured_content
+async def call(client, tool, **arguments):
+    return (await client.call_tool(tool, arguments)).structured_content
 
 
-async def listing(client, **params):
-    return (await client.call_tool("list_schedules", params)).structured_content[
-        "result"
-    ]
+async def clock(client, name="release-review", **config):
+    return await call(
+        client,
+        "create_feed",
+        name=name,
+        type="clock",
+        config={"when": "every 15m", **config},
+    )
 
 
-async def edit(client, schedule, **changes):
-    args = {"schedule_id": schedule["id"], **changes}
-    return (await client.call_tool("update_schedule", args)).structured_content
+async def listing(client, **filters):
+    return (await call(client, "list_feeds", **filters))["result"]
 
 
-async def test_standalone_exposes_scheduling_and_publish_tools(client):
-    tools = {t.name: t for t in await client.list_tools()}
+async def test_standalone_tool_surface(client):
+    tools = {tool.name: tool for tool in await client.list_tools()}
     assert set(tools) == {
-        "create_schedule",
-        "list_schedules",
-        "preview_schedule",
-        "update_schedule",
-        "cancel_schedule",
+        "list_catalog",
+        "list_feed_types",
+        "list_feeds",
+        "get_feed",
+        "create_feed",
+        "update_feed",
+        "delete_feed",
         "publish",
+        "list_events",
+        "delete_event",
     }
-    for name in ("list_schedules", "preview_schedule"):
+    for name in (
+        "list_catalog",
+        "list_feed_types",
+        "list_feeds",
+        "get_feed",
+        "list_events",
+    ):
         assert tools[name].annotations.read_only_hint
-    assert tools["cancel_schedule"].annotations.idempotent_hint
-    assert tools["cancel_schedule"].annotations.destructive_hint
-    assert set(tools["create_schedule"].input_schema["properties"]) == {
-        "name",
-        "when",
-        "timezone",
-        "start",
-        "until",
-        "topic",
-        "note",
-        "context",
+    for name in ("delete_feed", "delete_event"):
+        assert tools[name].annotations.destructive_hint
+        assert tools[name].annotations.idempotent_hint
+    for name, fields in {
+        "list_catalog": {"query"},
+        "create_feed": {"name", "type", "config", "inbox", "retention", "preview"},
+        "update_feed": {"name", "config", "paused", "snooze_until", "retention"},
+        "list_feeds": {"type", "status", "inbox", "limit", "offset"},
+        "publish": {"feed", "message", "context"},
+        "list_events": {"feed", "limit", "after"},
+        "delete_event": {"feed", "event_id"},
+    }.items():
+        assert set(tools[name].input_schema["properties"]) == fields
+
+
+async def test_event_discovery_exposes_native_envelope_and_logical_clock_schema(client):
+    events = await list_events(client)
+    assert FEED_EVENT == "feed.event"
+    assert [event.name for event in events] == [FEED_EVENT]
+    assert set(events[0].delivery) == {"poll", "push"}
+    assert set(events[0].payload_schema["required"]) == {"feed", "type", "payload"}
+    detail = await clock(client)
+    assert detail["subscription"] == {
+        "name": FEED_EVENT,
+        "arguments": {"feeds": ["release-review"]},
     }
-
-    publish = tools["publish"].input_schema
-    assert set(publish["properties"]) == {"topic", "message", "context"}
-    assert set(publish["required"]) == {"topic", "message"}
-
-
-async def test_event_discovery_matches_the_public_subscription_contract(client):
-    events = {event.name: event for event in await list_events(client)}
-    assert set(events) == {"schedule.fired", "message.published"}
-    event = events[EVENT]
-    assert set(event.delivery) == {"poll", "push"}
-    assert set(event.input_schema["properties"]) == {"topic", "schedule_id"}
-    assert set(event.payload_schema["properties"]) == {
-        "schedule_id",
-        "topic",
-        "name",
+    assert set(detail["events"]) == {"clock.fired"}
+    assert set(detail["events"]["clock.fired"]["properties"]) == {
         "scheduled_for",
         "note",
         "context",
     }
 
-    message = events["message.published"]
-    assert set(message.delivery) == {"poll", "push"}
-    assert message.input_schema["required"] == ["topic"]
-    assert message.input_schema["properties"]["topic"]["type"] == "string"
-    assert set(message.input_schema["properties"]) == {"topic"}
-    assert set(message.payload_schema["properties"]) == {"topic", "message", "context"}
-
 
 async def test_preview_is_read_only_and_matches_anchored_creation(client):
     start = datetime.now(UTC) + timedelta(days=1)
-    params = {
+    config = {
         "when": "every 15m",
         "start": start.isoformat(),
         "until": (start + timedelta(minutes=15)).isoformat(),
     }
-    preview = await client.call_tool("preview_schedule", params)
+    args = {"name": "release-review", "type": "clock", "config": config}
+    preview = await call(client, "create_feed", **args, preview=True)
+    assert preview["preview"] is True
     assert await listing(client) == []
-    receipt = await create(client, **params)
-    assert receipt["upcoming"] == preview.structured_content["result"]
+    receipt = await call(client, "create_feed", **args)
+    assert receipt["preview"] is False
+    assert receipt["upcoming"] == preview["upcoming"]
     assert [datetime.fromisoformat(t) for t in receipt["upcoming"]] == [
         start,
         start + timedelta(minutes=15),
     ]
+    saved = await call(client, "get_feed", name="release-review")
+    assert saved["config"] == receipt["config"]
+    assert saved["upcoming"] == receipt["upcoming"]
+
+
+async def test_aggregate_preview_checks_dependencies_without_creating_a_feed(client):
+    args = {"name": "combined", "type": "aggregate", "config": {"sources": ["source"]}}
+    with pytest.raises(ToolError):
+        await call(client, "create_feed", **args, preview=True)
+    assert await listing(client) == []
+
+    await call(client, "create_feed", name="source")
+    preview = await call(client, "create_feed", **args, preview=True)
+    assert preview["preview"] is True
+    assert set(preview["events"]) == {"message.published"}
+    assert [feed["name"] for feed in await listing(client)] == ["source"]
+
+
+async def test_preview_rejects_duplicate_feed_name_without_overwriting_it(client):
+    await call(client, "create_feed", name="original")
+    with pytest.raises(ToolError):
+        await call(
+            client,
+            "create_feed",
+            name="original",
+            type="clock",
+            config={"when": "in 1h"},
+            preview=True,
+        )
+    [original] = await listing(client)
+    assert original["name"] == "original"
+    assert original["type"] == "topic"
 
 
 async def test_one_shot_receipt_has_only_its_deadline(client):
-    receipt = await create(client, when="in 3h")
-    schedule = receipt["schedule"]
-    assert schedule["topic"] == "default"
-    assert receipt["upcoming"] == [schedule["next_at"]]
-    assert await listing(client) == [schedule]
+    receipt = await clock(client, when="in 3h")
+    assert receipt["status"] == "active"
+    assert receipt["upcoming"] == [receipt["next_at"]]
+    [summary] = await listing(client)
+    assert set(summary) == {
+        "name",
+        "type",
+        "status",
+        "inbox",
+        "retention",
+        "publishable",
+        "next_at",
+    }
+    assert summary == {key: receipt[key] for key in summary}
 
 
-async def test_names_may_repeat_without_overwriting_schedules(client):
-    first = (await create(client))["schedule"]
-    second = (await create(client))["schedule"]
-    assert first["id"] != second["id"]
-    assert await listing(client, schedule_id=first["id"]) == [first]
-    assert await listing(client, schedule_id=second["id"]) == [second]
+async def test_name_collision_keeps_existing_definition(client):
+    original = await clock(client, when="in 1h")
+    with pytest.raises(ToolError):
+        await call(client, "create_feed", name="release-review", type="topic")
+    saved = await call(client, "get_feed", name="release-review")
+    assert saved["type"] == "clock"
+    assert saved["next_at"] == original["next_at"]
 
 
-async def test_listing_paginates_by_deadline_then_paused(client):
-    later = (await create(client, when="in 3h"))["schedule"]
-    pause = (await create(client, when="in 1h"))["schedule"]
-    sooner = (await create(client, when="in 2h"))["schedule"]
-    paused = (await edit(client, pause, paused=True))["schedule"]
-    assert await listing(client, limit=2) == [sooner, later]
-    assert await listing(client, limit=2, offset=2) == [paused]
-    assert await listing(client, include_paused=False) == [sooner, later]
-
-
-async def test_topic_and_id_filters_intersect(client):
-    match = (await create(client, topic="releases"))["schedule"]
-    await create(client, topic="releases")
-    assert await listing(client, topic="releases", schedule_id=match["id"]) == [match]
-    assert await listing(client, topic="other", schedule_id=match["id"]) == []
+async def test_listing_filters_intersect_and_pagination_is_alphabetical(client):
+    await clock(client, "zebra", when="in 1h")
+    await call(client, "update_feed", name="zebra", paused=True)
+    await clock(client, "aardvark", when="in 2h")
+    await call(client, "create_feed", name="moose", inbox=True)
+    assert [item["name"] for item in await listing(client, limit=2)] == [
+        "aardvark",
+        "moose",
+    ]
+    assert [item["name"] for item in await listing(client, limit=2, offset=2)] == [
+        "zebra",
+    ]
+    assert [
+        item["name"]
+        for item in await listing(client, type="clock", status="active", inbox=False)
+    ] == ["aardvark"]
+    assert await listing(client, type="clock", status="active", inbox=True) == []
 
 
 async def test_pause_and_resume_preserve_a_future_deadline(client):
-    initial = await create(client)
-    schedule = initial["schedule"]
-    paused = await edit(client, schedule, paused=True)
+    initial = await clock(client)
+    paused = await call(client, "update_feed", name=initial["name"], paused=True)
     assert paused["upcoming"] == []
-    assert paused["schedule"]["paused"] is True
-    assert await listing(client, include_paused=False) == []
-    resumed = await edit(client, schedule, paused=False)
-    assert resumed["schedule"] == initial["schedule"]
+    assert paused["status"] == "paused"
+    assert await listing(client, status="active") == []
+    resumed = await call(client, "update_feed", name=initial["name"], paused=False)
+    assert resumed["status"] == "active"
     assert resumed["upcoming"] == initial["upcoming"]
-    assert datetime.fromisoformat(resumed["now"]) >= datetime.fromisoformat(
-        initial["now"]
-    )
 
 
 async def test_snooze_replaces_just_the_next_deadline(client):
-    initial = await create(client)
+    initial = await clock(client)
     first, second, third = initial["upcoming"]
     deferred = datetime.fromisoformat(first) + timedelta(minutes=1)
-    result = await edit(client, initial["schedule"], snooze_until=deferred.isoformat())
+    result = await call(
+        client, "update_feed", name=initial["name"], snooze_until=deferred.isoformat()
+    )
     assert datetime.fromisoformat(result["upcoming"][0]) == deferred
     assert result["upcoming"][1:] == [second, third]
 
 
-async def test_reroute_and_replace_payload_without_changing_timing(client):
-    initial = (
-        await create(client, topic="builds", note="Build 61", context={"build": 61})
-    )["schedule"]
-    updated = await edit(client, initial, topic="releases", note="", context={})
-    assert updated["schedule"] == {
-        **initial,
-        "topic": "releases",
-        "note": "",
-        "context": {},
-    }
-    assert await listing(client, topic="builds") == []
-    assert await listing(client, topic="releases") == [updated["schedule"]]
+async def test_partial_config_update_replaces_payload_without_changing_timing(client):
+    initial = await clock(client, note="Build 61", context={"build": 61})
+    updated = await call(
+        client, "update_feed", name=initial["name"], config={"note": ""}
+    )
+    assert updated["config"] == {**initial["config"], "note": ""}
+    assert updated["upcoming"] == initial["upcoming"]
 
 
-async def test_cancel_is_idempotent_and_removes_only_one_schedule(client):
-    first = (await create(client))["schedule"]
-    other = (await create(client))["schedule"]
-    params = {"schedule_id": first["id"]}
-    assert (await client.call_tool("cancel_schedule", params)).data is True
-    assert (await client.call_tool("cancel_schedule", params)).data is False
-    assert await listing(client) == [other]
-    with pytest.raises(ToolError, match="not found"):
-        await edit(client, first, paused=True)
+async def test_delete_is_idempotent_and_removes_only_one_feed(client):
+    await clock(client, "first")
+    await clock(client, "other")
+    for expected in (True, False):
+        result = await client.call_tool("delete_feed", {"name": "first"})
+        assert result.data is expected
+    assert [item["name"] for item in await listing(client)] == ["other"]
+    with pytest.raises(ToolError):
+        await call(client, "update_feed", name="first", paused=True)
 
 
 @pytest.mark.parametrize(
@@ -193,34 +237,38 @@ async def test_cancel_is_idempotent_and_removes_only_one_schedule(client):
         {},
         {"paused": True, "snooze_until": "in 1h"},
         {"snooze_until": "in 5m"},
-        {"context": {"text": "é" * 8200}, "topic": "other"},
-        {"when": "every 1m"},
+        {"config": {"context": {"text": "é" * 8200}}},
+        {"config": {"callback_url": "https://example.invalid"}},
+        {"retention": "367d"},
     ],
 )
 async def test_failed_edit_keeps_the_original_definition(client, changes):
-    original = (await create(client))["schedule"]
+    original = await clock(client)
     with pytest.raises(ToolError):
-        await edit(client, original, **changes)
-    assert await listing(client) == [original]
+        await call(client, "update_feed", name=original["name"], **changes)
+    saved = await call(client, "get_feed", name=original["name"])
+    for field in ("status", "config", "upcoming", "retention"):
+        assert saved[field] == original[field]
 
 
 @pytest.mark.parametrize(
-    "extra",
+    "overrides",
     [
-        {"url": "https://example.org/hook"},
-        {"tool": "publish"},
-        {"token": "secret"},
-        {"idempotency_key": "abc"},
-        {"owner": "abc"},
-        {"topic": "with spaces"},
+        {"config": {"when": "in 1h", "url": "https://example.invalid"}},
+        {"config": {"when": "in 1h", "tool": "publish"}},
+        {"config": {"when": "in 1h", "token": "secret"}},
+        {"config": {"when": "in 1h", "owner": "abc"}},
+        {"name": "with spaces"},
         {"name": ""},
-        {"note": "x" * 4097},
-        {"when": "0 9 * * 1-5"},
+        {"config": {"when": "in 1h", "note": "x" * 4097}},
+        {"config": {"when": "0 9 * * 1-5"}},
+        {"inbox": True, "retention": "1h"},
     ],
 )
-async def test_invalid_create_cannot_leave_a_schedule_behind(client, extra):
+async def test_invalid_create_cannot_leave_a_feed_behind(client, overrides):
+    args = {"name": "alarm", "type": "clock", "config": {"when": "in 1h"}}
     with pytest.raises(ToolError):
-        await create(client, **extra)
+        await call(client, "create_feed", **(args | overrides))
     assert await listing(client) == []
 
 
@@ -231,16 +279,14 @@ async def test_reject_invalid_page_bounds(client, page):
 
 
 async def test_receipt_clock_matches_relative_start_end_and_snooze(client):
-    initial = await create(client, when="every 5m", start="in 10m", until="in 1h")
+    initial = await clock(client, when="every 5m", start="in 10m", until="in 20m")
     now = datetime.fromisoformat(initial["now"])
-    rule = initial["schedule"]["rule"]
-    assert datetime.fromisoformat(rule["first"]) == now + timedelta(minutes=10)
-    assert datetime.fromisoformat(rule["until"]) == now + timedelta(hours=1)
-    result = await client.call_tool(
-        "update_schedule",
-        {"schedule_id": initial["schedule"]["id"], "snooze_until": "in 14m"},
+    assert [datetime.fromisoformat(t) for t in initial["upcoming"]] == [
+        now + timedelta(minutes=offset) for offset in (10, 15, 20)
+    ]
+    updated = await call(
+        client, "update_feed", name=initial["name"], snooze_until="in 14m"
     )
-    updated = result.structured_content
     assert datetime.fromisoformat(updated["upcoming"][0]) == datetime.fromisoformat(
         updated["now"]
     ) + timedelta(minutes=14)

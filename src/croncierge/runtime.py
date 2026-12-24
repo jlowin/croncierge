@@ -7,11 +7,39 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import ParamSpec, TypeVar
 
 from fastmcp import FastMCP
 
 logger = logging.getLogger(__name__)
 Tick = Callable[[datetime, datetime], Awaitable[datetime | None]]
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+async def commit(
+    wake: Callable[[], None] | None,
+    write: Callable[_P, _T],
+    /,
+    *args: _P.args,
+    **kwargs: _P.kwargs,
+) -> _T:
+    """A write already running in a thread outlives a cancelled MCP request.
+
+    Schedule the wake from that thread, after commit, so cancellation cannot
+    strand a deadline or event. Conditional writes return False on a no-op.
+    """
+    loop = asyncio.get_running_loop()
+
+    def run() -> _T:
+        result = write(*args, **kwargs)
+        if wake is not None and result is not False:
+            loop.call_soon_threadsafe(wake)
+        return result
+
+    return await asyncio.to_thread(run)
 
 
 class Timer:

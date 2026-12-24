@@ -19,11 +19,11 @@ function summary(row) {
     case "connected":
       return "Worker connected";
     case "listening":
-      return "Subscribed to schedule.fired";
+      return "Subscribed to feed.event";
     case "account":
       return row.plan.name + " plan";
     case "caller":
-      return row.request.name === "Ping" ? "Pings requested" : "Wake-up requested";
+      return row.request.name.endsWith("/ping") ? "Pings requested" : "Wake-up requested";
     case "exit":
       return "Caller exited";
     case "received":
@@ -55,9 +55,9 @@ function detail(row) {
     case "connected":
       return "events/list";
     case "listening":
-      return "schedule.fired · push";
+      return "feed.event · push";
     case "exit":
-      return "create_schedule · result";
+      return "create_feed · result";
     case "received":
       return row.event.name;
     default:
@@ -136,7 +136,7 @@ function clocks() {
     const delta = Date.parse(item.next_at) - Date.now();
     text(
       kind + "Time",
-      item.paused
+      item.status === "paused"
         ? "paused"
         : delta <= 0
           ? "…"
@@ -156,7 +156,7 @@ function controls() {
   $("wakeStatus").hidden = !wake;
   $("ping").hidden = !!ping;
   $("pingStatus").hidden = !ping;
-  text("pause", ping?.paused ? "Resume" : "Pause");
+  text("pause", ping?.status === "paused" ? "Resume" : "Pause");
   text("delay", duration(Number($("seconds").value)));
   text("interval", duration(state.interval));
   clocks();
@@ -170,7 +170,7 @@ function showReceipt() {
   const received = records.findLast(
     (row) => row.stage === "received" && row.event.eventId === saved.event_id,
   );
-  const note = received?.event.data.note;
+  const note = received?.event.data.payload.note;
   text("memo", note || (saved.kind === "ping" ? "Ping receipt" : "Wake-up receipt"));
   $("memo").title = note || "";
   $("proof").dataset.id = saved.id;
@@ -187,15 +187,15 @@ function showAgenda(row) {
     const p = document.createElement("p");
     const name = document.createElement("strong");
     const status = document.createElement("span");
-    name.textContent = item.name;
-    const label = item.paused ? "Paused" : "Next at " + time(item.next_at);
+    name.textContent = item.name.endsWith("/ping") ? "Ping" : "Wake-up call";
+    const label = item.status === "paused" ? "Paused" : "Next at " + time(item.next_at);
     status.textContent =
       label +
-      (item.rule.interval_seconds ? " · Every " + duration(item.rule.interval_seconds) : "");
+      (item.name.endsWith("/ping") ? " · Every " + duration(state.interval) : "");
     p.append(name, status);
     entries.append(p);
   }
-  text("topic", row.request.topic);
+  text("topic", row.request.names.join(", "));
 }
 
 function update() {
@@ -249,7 +249,7 @@ async function command(method, kind, action) {
     body.note = $("note").value.trim();
     if (kind === "wake") body.seconds = Number($("seconds").value);
   } else if (method !== "POST") {
-    body.schedule_id = state.schedules[kind].id;
+    body.schedule_id = state.schedules[kind].config.context.run_id;
     if (action) body.action = action;
   }
   text("notice", "");
@@ -280,7 +280,7 @@ $("ping").onclick = () => command("POST", "ping");
 $("cancel").onclick = () => command("DELETE", "wake");
 $("snooze").onclick = () => command("PATCH", "wake", "snooze");
 $("pause").onclick = () =>
-  command("PATCH", "ping", state.schedules.ping.paused ? "resume" : "pause");
+  command("PATCH", "ping", state.schedules.ping.status === "paused" ? "resume" : "pause");
 $("stop").onclick = () => command("DELETE", "ping");
 $("inspect").onclick = () => {
   text("entries", "Loading…");

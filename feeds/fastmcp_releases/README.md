@@ -1,8 +1,8 @@
 # FastMCP releases
 
-Ask your agent to let you know when a new version of FastMCP appears on PyPI. The [watcher](../../src/croncierge/releases.py) records existing versions on its first check and checks again every five minutes. A new wheel and source archive for the same version count as one release. Previews and yanked files are excluded.
+The [FastMCP feed](../../src/croncierge/releases.py) tracks stable releases on PyPI. Its first check records the existing versions. Every five minutes thereafter, it emits a single `pypi.release` event for each new version, even if PyPI lists several distributions for that version. The feed ignores prereleases and yanked files.
 
-## Run it inside Croncierge
+## Configuration
 
 Start the server with the feed enabled.
 
@@ -10,8 +10,10 @@ Start the server with the feed enabled.
 uvx croncierge --feed fastmcp
 ```
 
-Connect your agent to `http://127.0.0.1:8765/mcp` and ask it to subscribe.
+An MCP client connected to `http://127.0.0.1:8765/mcp` can subscribe to `feed.event` with the following arguments for major and minor releases.
 
-> Subscribe to `fastmcp.released` with `level="minor"`. When a new version arrives, compare it to the FastMCP version in my lockfile and show me the release link.
+```json
+{"feeds":["fastmcp"],"kinds":["major","minor"]}
+```
 
-Use `major` for major releases only, `minor` for minor and major releases, or `all` to include patches. The [event reference](../../docs/feeds.mdx#fastmcp-releases) shows the payload.
+Omitting `kinds` includes patch releases. The event’s `data.payload` contains the project, version, release kind, publication time, and PyPI URL. The [catalog guide](../../docs/catalog.mdx) covers discovery and configuration through MCP.

@@ -1,4 +1,4 @@
-"""Run a local callback server. Use HTTP for a lifetime independent of the caller."""
+"""Run a local event broker. Use HTTP for a lifetime independent of the caller."""
 
 import argparse
 import os
@@ -10,8 +10,9 @@ from pathlib import Path
 
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
+from . import _listen
 from .catalog import available_feeds, get_feed
-from .server import create_server
+from .server import Croncierge
 from .webhooks import AllowedWebhooks, encrypted_store
 
 MINT = "mint@4.3.204"
@@ -61,13 +62,38 @@ def _dev(parser: argparse.ArgumentParser, target: str, flags: list[str]) -> None
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="croncierge",
-        description="Scheduled callbacks and messages over MCP Events. Start the HTTP server by default.",
+        description="Run Croncierge at http://127.0.0.1:8765/mcp for callbacks, messages and public feeds.",
+        epilog="Connect your agent to the running server. In a second terminal, try 'croncierge listen reviews' to see events from the reviews feed.",
         allow_abbrev=False,
     )
     commands = parser.add_subparsers(
         dest="command", title="commands", metavar="[command]"
     )
-    commands.add_parser("feeds", help="List built-in feeds without starting the server")
+    commands.add_parser("feeds", help="Browse available public sources offline")
+    listen = commands.add_parser(
+        "listen",
+        help="Subscribe to a running server and print events",
+        description="Open an MCP push subscription. A new stream starts now. Redirect stdout for one JSON event per line.",
+        allow_abbrev=False,
+    )
+    listen.add_argument(
+        "feeds", nargs="*", metavar="FEED", help="One or more feed names"
+    )
+    listen.add_argument(
+        "--type",
+        action="append",
+        help="Event type, e.g. clock.fired. Repeat to add more.",
+    )
+    listen.add_argument(
+        "--kind", action="append", help="Match payload.kind. Repeat to add more."
+    )
+    listen.add_argument("--all", action="store_true", help="Subscribe to every feed")
+    listen.add_argument("--once", action="store_true", help="Exit after one event")
+    listen.add_argument(
+        "--url",
+        default="http://127.0.0.1:8765/mcp",
+        help="Trusted server URL (default: %(default)s). Sends CRONCIERGE_TOKEN when set.",
+    )
     dev = commands.add_parser(
         "dev",
         help="Launch the developer documentation or interactive demo",
@@ -83,7 +109,7 @@ def main() -> None:
     parser.add_argument(
         "--db",
         default="~/.croncierge/schedules.db",
-        help="SQLite agenda (default: %(default)s)",
+        help="SQLite broker database (default: %(default)s)",
     )
     parser.add_argument(
         "--stdio", action="store_true", help="Run as a child of one MCP host"
@@ -104,7 +130,15 @@ def main() -> None:
         metavar="ID",
         help="Enable a built-in feed. Repeat to enable more. See 'croncierge feeds'.",
     )
+    parser.add_argument(
+        "--no-catalog",
+        action="store_true",
+        help="Disable client-configured catalog feeds. Explicit --feed sources still run.",
+    )
     args = parser.parse_args()
+    if args.command == "listen":
+        _listen.run(listen, args)
+        return
     if args.command == "feeds":
         for info in available_feeds():
             print(f"{info.id:<37} {info.every_seconds / 60:>2g}m  {info.description}")
@@ -152,7 +186,9 @@ def main() -> None:
         feeds = [get_feed(name) for name in args.feed]
     except ValueError as exc:
         parser.error(f"argument --feed: invalid choice. {exc}")
-    server = create_server(args.db, auth=auth, webhooks=hooks, feeds=feeds)
+    server = Croncierge(
+        args.db, auth=auth, webhooks=hooks, feeds=feeds, catalog=not args.no_catalog
+    )
     with suppress(KeyboardInterrupt):
         if args.stdio:
             server.run(transport="stdio", show_banner=False)

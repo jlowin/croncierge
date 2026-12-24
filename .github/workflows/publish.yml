@@ -13,6 +13,7 @@ on:
       - src/**
       - tests/support.py
       - tests/test_stdio.py
+      - tests/test_cli.py
       - tests/test_catalog_server.py
       - tests/test_catalog_sources.py
 
@@ -56,9 +57,11 @@ jobs:
           wheel=("$GITHUB_WORKSPACE"/dist/croncierge-*.whl)
           uvx --isolated --from "${wheel[0]}" croncierge --help
           uvx --isolated --from "${wheel[0]}" croncierge feeds
+          uvx --isolated --from "${wheel[0]}" croncierge listen --help
           uv run --isolated --no-project --with "${wheel[0]}" \
             --with 'pytest>=9' --with 'pytest-asyncio>=1.2' --with 'trustme>=1.2' \
-            pytest -q "$GITHUB_WORKSPACE/tests/test_stdio.py" \
+            --with 'httpx>=0.28' pytest -q "$GITHUB_WORKSPACE/tests/test_stdio.py" \
+              "$GITHUB_WORKSPACE/tests/test_cli.py" \
               "$GITHUB_WORKSPACE/tests/test_catalog_server.py" \
               "$GITHUB_WORKSPACE/tests/test_catalog_sources.py"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

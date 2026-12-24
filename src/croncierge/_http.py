@@ -7,7 +7,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx2
 
-from .feeds import Batch, Feed
+from .feeds import Batch, Feed, FeedCheck
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +35,15 @@ def _retry_delay(response: httpx2.Response, minimum: float) -> float:
 class PublicFeed(Feed):
     """Keep server retries at the upstream cadence. External reads fail visibly."""
 
-    async def _next_batch(self, cursor: str | None) -> Batch | None:
+    async def _next_batch(
+        self, cursor: str | None, *, check: FeedCheck | None = None
+    ) -> Batch | None:
         while True:
             try:
                 return await self.read(cursor)
             except (httpx2.HTTPError, TimeoutError, ValueError) as error:
+                if check is not None:
+                    check.status = "retrying"
                 delay = self.every
                 reason = type(error).__name__
                 if isinstance(error, httpx2.HTTPStatusError):

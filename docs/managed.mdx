@@ -3,9 +3,9 @@ title: "Croncierge.ai"
 description: "How the managed preview handles account access, retries, and the monthly firing allowance."
 ---
 
-Croncierge.ai runs the same [scheduler](/schedules) for separate accounts. If you have an invitation, connect your MCP host to `https://croncierge.ai/mcp` and choose **Sign in with Google** using the invited account. See the [hosted manual](https://croncierge.ai/manual) for setup. To try the scheduling tools locally without an account, use the [quickstart](/quickstart).
+Croncierge.ai provides scheduled callbacks for separate accounts. If you have an invitation, connect your MCP host to `https://croncierge.ai/mcp` and choose **Sign in with Google** using the invited account. See the [hosted manual](https://croncierge.ai/manual) for setup. To try the scheduling tools locally without an account, use the [quickstart](/quickstart).
 
-An agent on one host can set an alarm for a worker on another. Sign both clients in with the same invited Google account. Each receiving host still manages its own [subscription](/subscriptions). The five scheduling tools, filters, and [callback payload](/reference/event#schedule-fired) work the same way across deployments.
+An agent on one host can set an alarm for a worker on another. Sign both clients in with the same invited Google account. Each receiving host manages its own subscription. The hosted preview uses `create_schedule` and `schedule.fired`. The open-source server uses `create_feed` and `feed.event`.
 
 The hosted preview currently supports scheduled callbacks. To publish messages or enable [feeds](/feeds), use the standalone server.
 
@@ -15,16 +15,16 @@ On the managed service, `create_schedule` accepts an optional `idempotency_key` 
 
 ```json create_schedule
 {
-  "name": "Check FastMCP on PyPI",
+  "name": "Review the FastMCP build",
   "when": "in 1m",
   "topic": "releases",
-  "note": "Check the FastMCP release on PyPI",
+  "note": "Review the release checklist",
   "context": {"package": "fastmcp"},
   "idempotency_key": "releases/fastmcp/first-check"
 }
 ```
 
-The first successful call returns `created: true`. An identical retry returns `created: false` with the original deadline, even if the alarm has fired or been canceled. The receipt’s `now` reports the time of this request. A retry keeps the original `start` and `until` even when they were relative delays. Reusing the key for different arguments raises an error. To check whether a schedule is still active, use [`list_schedules`](/reference/tools#list_schedules).
+The first successful call returns `created: true`. An identical retry returns `created: false` with the original deadline, even if the alarm has fired or been canceled. The receipt’s `now` reports the time of this request. A retry keeps the original `start` and `until` even when they were relative delays. Reusing the key for different arguments raises an error. To check whether a schedule is still active, use `list_schedules`.
 
 ## Count firings
 

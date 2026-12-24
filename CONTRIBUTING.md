@@ -29,6 +29,10 @@ Both `dev docs` and `dev demo` accept `--no-open` to print the local URL without
 
 Browse [the catalog](feeds/README.md). For a new public source, describe what counts as a change, what its upstream retains, and how often callers may check it. Keep upstream credentials and raw bodies out of event payloads. Use local fixtures to cover the first check, unchanged data, a new item, a retry and a restart. Check that the receiving client can distinguish the event from a topic message with the same name.
 
+## Implement a store
+
+The [Store protocol](src/croncierge/storage.py) defines the transaction boundaries. For custom backends, `install` must accept the optional `expected_sources` keyword. Check each supplied `(name, id)` pair inside the same transaction that attaches the feeds. Keep a declared clock’s completion until explicit deletion, even after its event history expires. See the [SQLite tests](tests/test_broker_store.py) for both cases.
+
 ## Rehearse a release
 
 Run [Publish to PyPI](https://github.com/jlowin/croncierge/actions/workflows/publish.yml) manually on the intended commit to check the package without uploading to PyPI. The workflow builds the wheel from the source distribution, checks both packages, and tests the installed CLI, stdio, and feed catalog outside the checkout. Feed tests use local fixtures.

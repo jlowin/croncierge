@@ -1,7 +1,7 @@
 [project]
 name = "croncierge"
 version = "0.1.0"
-description = "Scheduled callbacks, topic messages, and feeds over MCP Events."
+description = "An open-source event broker for AI agents using MCP Events."
 readme = "PYPI.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

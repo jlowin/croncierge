@@ -13,13 +13,25 @@ from uuid import uuid4
 
 from fastmcp import Client
 from fastmcp_events import EventsClientExtension, list_events, subscribe_events
+from pydantic import AwareDatetime, BaseModel
 
-from croncierge import EVENT, Fired, Schedule
+from croncierge import FEED_EVENT, FeedEvent
+from croncierge.definitions import ClockConfig
+from croncierge.events import CLOCK_FIRED, ClockFired
 
 logger = logging.getLogger(__name__)
 
 
-async def schedule(url: str, request: dict, report: Callable) -> Schedule:
+class Clock(BaseModel):
+    """Only the fields this consumer needs from the creation receipt."""
+
+    name: str
+    status: str
+    config: ClockConfig
+    next_at: AwareDatetime | None
+
+
+async def schedule(url: str, request: dict, report: Callable) -> Clock:
     """The scheduling client runs in a separate interpreter, with no inbox access."""
     child = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -29,7 +41,7 @@ async def schedule(url: str, request: dict, report: Callable) -> Schedule:
         stdout=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
-    report("caller", pid=child.pid, tool="create_schedule", request=request)
+    report("caller", pid=child.pid, tool="create_feed", request=request)
     try:
         output, _ = await child.communicate(json.dumps(request).encode())
     finally:
@@ -41,7 +53,7 @@ async def schedule(url: str, request: dict, report: Callable) -> Schedule:
             f"The scheduling client exited with status {child.returncode}."
         )
     receipt = json.loads(output)
-    saved = Schedule.model_validate(receipt["schedule"])
+    saved = Clock.model_validate(receipt)
     report("exit", pid=child.pid, code=child.returncode, receipt=receipt)
     return saved
 
@@ -57,8 +69,10 @@ class Worker:
         self.url = url
         self.directory = directory
         self.report = report
-        self.topic = f"review/{uuid4().hex[:12]}"
-        self.active: dict[str, Schedule] = {}
+        prefix = f"review/{uuid4().hex[:12]}"
+        self.names = {kind: f"{prefix}/{kind}" for kind in ("wake", "ping")}
+        self.active: dict[str, Clock] = {}
+        self.completed: set[str] = set()
         self.ping_seconds = 5
         self.pings = 0
         self.lock = asyncio.Lock()
@@ -76,9 +90,11 @@ class Worker:
         if kind in self.active:
             raise Conflict("This schedule is already active.")
         repeating = kind == "ping"
-        request = {
-            "name": "Ping" if repeating else "Wake-up call",
-            "topic": self.topic,
+        name = self.names[kind]
+        if name in self.completed:
+            await self.client.call_tool("delete_feed", {"name": name})
+            self.completed.remove(name)
+        config = {
             "when": f"every {self.ping_seconds}s" if repeating else f"in {seconds}s",
             "note": note,
             "context": {"run_id": uuid4().hex},
@@ -86,20 +102,15 @@ class Worker:
         if repeating:
             # A finite rule protects a persistent --url server if the demo is killed.
             duration = max(300, self.ping_seconds * 6)
-            request["until"] = (
+            config["until"] = (
                 datetime.now(UTC) + timedelta(seconds=duration)
             ).isoformat()
+        request = {"name": name, "type": "clock", "config": config}
         item = await schedule(self.url, request, self.report)
-        if (
-            any(
-                getattr(item, key) != request[key]
-                for key in ("name", "topic", "context", "note")
-            )
-            or item.rule.recurring != repeating
-        ):
+        if item.name != name or item.config != ClockConfig.model_validate(config):
             raise RuntimeError("The scheduler returned an unexpected receipt.")
-        if item.next_at <= datetime.now(UTC):
-            await self.client.call_tool("cancel_schedule", {"schedule_id": item.id})
+        if item.next_at is None or item.next_at <= datetime.now(UTC):
+            await self.client.call_tool("delete_feed", {"name": name})
             raise RuntimeError(
                 "The deadline passed before caller exit. Try a longer delay."
             )
@@ -109,24 +120,24 @@ class Worker:
 
     async def change(self, kind: str, action: str, schedule_id: str):
         item = self.active.get(kind)
-        if not item or item.id != schedule_id:
+        if not item or item.config.context["run_id"] != schedule_id:
             raise Conflict("This schedule is no longer active.")
-        params: dict = {"schedule_id": item.id}
+        params: dict = {"name": item.name}
         if action == "cancel":
-            result = await self.client.call_tool("cancel_schedule", params)
+            result = await self.client.call_tool("delete_feed", params)
             if not result.data:
                 raise Conflict("The server already claimed or removed this schedule.")
             del self.active[kind]
             self.report(
                 "cancelled",
                 kind=kind,
-                tool="cancel_schedule",
+                tool="delete_feed",
                 request=params,
-                schedule_id=item.id,
+                schedule_id=schedule_id,
                 result=result.data,
             )
             return
-        if action == "snooze":
+        if action == "snooze" and item.next_at is not None:
             params["snooze_until"] = (
                 max(datetime.now(UTC), item.next_at) + timedelta(seconds=10)
             ).isoformat()
@@ -134,41 +145,50 @@ class Worker:
             params["paused"] = action == "pause"
         else:
             raise ValueError("Unknown schedule action.")
-        receipt = await self._call("update_schedule", params)
-        self.active[kind] = Schedule.model_validate(receipt["schedule"])
+        receipt = await self._call("update_feed", params)
+        self.active[kind] = Clock.model_validate(receipt)
         self.report(
             "updated",
             kind=kind,
             action=action,
-            tool="update_schedule",
+            tool="update_feed",
             request=params,
             receipt=receipt,
         )
 
     async def inspect(self):
-        """Ask the scheduler for its current view, scoped to this random topic."""
-        params = {"topic": self.topic}
-        result = await self._call("list_schedules", params)
-        snapshot = {"request": params, "schedules": result["result"]}
-        self.report("inspected", tool="list_schedules", **snapshot)
+        """Fetch only the feeds this viewer created."""
+        schedules = [
+            await self._call("get_feed", {"name": clock.name})
+            for clock in self.active.values()
+        ]
+        snapshot = {
+            "request": {"names": list(self.names.values())},
+            "schedules": schedules,
+        }
+        self.report("inspected", tool="get_feed", **snapshot)
         return snapshot
 
     async def _deliver(self, event, received: datetime):
-        callback = Fired.model_validate(event.data)
-        kind = next(
-            (k for k, s in self.active.items() if s.id == callback.schedule_id), None
-        )
+        data = FeedEvent.model_validate(event.data)
+        kind = next((k for k, s in self.active.items() if s.name == data.feed), None)
         if kind is None:
             self.report(
-                "ignored", event_id=event.event_id, reason="No matching demo schedule."
+                "ignored", event_id=event.event_id, reason="No matching demo clock."
             )
             return
         item = self.active[kind]
-        expected = Fired.from_schedule(item)
         if (
-            event.name != EVENT
-            or event.event_id != expected.event_id
-            or callback != expected
+            event.name != FEED_EVENT
+            or data.type != CLOCK_FIRED
+            or data.source is not None
+            or item.next_at is None
+            or ClockFired.model_validate(data.payload)
+            != ClockFired(
+                scheduled_for=item.next_at,
+                note=item.config.note,
+                context=item.config.context,
+            )
         ):
             self.report(
                 "ignored",
@@ -187,19 +207,18 @@ class Worker:
             latency_ms=round((received - item.next_at).total_seconds() * 1000),
         )
         # The next deadline comes from the server, never a browser countdown.
-        if item.rule.recurring:
-            params = {"schedule_id": item.id, "topic": self.topic}
-            listing = await self._call("list_schedules", params)
-            schedules = listing["result"]
-            if schedules:
-                self.active[kind] = Schedule.model_validate(schedules[0])
-            else:
+        if kind == "ping":
+            params = {"name": item.name}
+            detail = await self._call("get_feed", params)
+            if detail["status"] == "completed":
                 del self.active[kind]
-            self.report(
-                "next", tool="list_schedules", request=params, schedules=schedules
-            )
+                self.completed.add(item.name)
+            else:
+                self.active[kind] = Clock.model_validate(detail)
+            self.report("next", tool="get_feed", request=params, receipt=detail)
         else:
             del self.active[kind]
+            self.completed.add(item.name)
         result = await self.sink.call_tool("record_callback", {"event": envelope})
         path = self.directory / result.data
         if json.loads(path.read_text(encoding="utf-8")) != envelope:
@@ -217,18 +236,15 @@ class Worker:
     async def close(self):
         """Cancel only this viewer's schedules while the MCP client is still open."""
         async with self.lock:
-            for kind, item in list(self.active.items()):
+            names = {clock.name for clock in self.active.values()} | self.completed
+            for name in names:
                 try:
                     async with asyncio.timeout(3):
-                        await self.client.call_tool(
-                            "cancel_schedule", {"schedule_id": item.id}
-                        )
+                        await self.client.call_tool("delete_feed", {"name": name})
                 except Exception:
-                    logger.exception(
-                        "Could not cancel demo schedule %s on shutdown.", item.id
-                    )
-                else:
-                    del self.active[kind]
+                    logger.exception("Could not remove demo feed %s on shutdown.", name)
+            self.active.clear()
+            self.completed.clear()
 
     async def listen(self, subscription):
         async with aclosing(aiter(subscription)) as stream:
@@ -258,9 +274,9 @@ async def connected(
     ):
         events = await list_events(client)
         tools = [tool.name for tool in await sink.list_tools()]
-        if not any(e.name == EVENT and "push" in e.delivery for e in events):
+        if not any(e.name == FEED_EVENT and "push" in e.delivery for e in events):
             raise RuntimeError(
-                "The connected server did not offer schedule.fired over push."
+                "The connected server did not offer feed.event over push."
             )
         if "record_callback" not in tools:
             raise RuntimeError("The review inbox did not offer record_callback.")
@@ -276,15 +292,8 @@ async def connected(
             tools=tools,
         )
         worker = Worker(client, sink, url, directory, report)
-        if any(tool.name == "get_account" for tool in await client.list_tools()):
-            account = await worker._call("get_account", {})
-            worker.ping_seconds = max(
-                worker.ping_seconds, account["plan"]["minimum_seconds"]
-            )
-            report("account", tool="get_account", plan=account["plan"])
-        subscription = subscribe_events(
-            client, EVENT, {"topic": worker.topic}, delivery="push"
-        )
+        arguments = {"feeds": list(worker.names.values()), "types": [CLOCK_FIRED]}
+        subscription = subscribe_events(client, FEED_EVENT, arguments, delivery="push")
         listener = asyncio.create_task(worker.listen(subscription))
         try:
             async with asyncio.timeout(25):
@@ -294,10 +303,10 @@ async def connected(
                     await asyncio.sleep(0.01)
             report(
                 "listening",
-                topic=worker.topic,
+                arguments=arguments,
                 cursor=subscription.cursor,
                 delivery="push",
-                event=EVENT,
+                event=FEED_EVENT,
             )
 
             def done(task):

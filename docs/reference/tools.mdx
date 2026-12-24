@@ -1,122 +1,138 @@
 ---
 title: "MCP tools"
 sidebarTitle: "Tools"
-description: "Schedule a callback, manage an existing schedule, or publish a message to a topic."
+description: "Create a feed, control what it produces, publish a message, and read retained events."
 ---
 
-Use [`preview_schedule`](#preview_schedule) to check a time, [`create_schedule`](#create_schedule) to save it, and [`list_schedules`](#list_schedules) to look it up later. You can [change](#update_schedule) or [cancel](#cancel_schedule) a saved schedule by ID. Use [`publish`](#publish) to send a message immediately.
+All clients share the feeds on this server. Use [list_feeds](#list_feeds) to find one that’s already running, [list_catalog](#list_catalog) to find a public source, or [list_feed_types](#list_feed_types) to inspect the configurations the server accepts. To receive events as they arrive, [subscribe to `feed.event`](/subscriptions) through your MCP host.
 
-The examples show MCP tool arguments. In a FastMCP client, use `await client.call_tool(name, arguments)`. The `structured_content` of a receipt is an object. For a list or a boolean, read `structured_content["result"]`.
+The examples show MCP tool arguments. In FastMCP, call `await client.call_tool(name, arguments)`. Read an object from `structured_content` or a list or boolean from `structured_content["result"]`.
 
-## list_feeds
+## list_catalog
 
-Servers with [built-in feeds](/catalog) offer this read-only tool. Call it with `{}` to see the enabled IDs, descriptions, check intervals in seconds, event names, subscription arguments, and kinds of change. Supply the returned `event` and `arguments` to your host’s MCP Events subscription. Calling the tool leaves every subscription and source unchanged.
+Search the [catalog](/catalog) without contacting any upstream service. Omit `query` to browse all sources. The search matches part of a source ID, description or configured feed name, ignoring case.
 
-## create_schedule
+```json list_catalog
+{"query": "fastmcp"}
+```
 
-Creates a schedule and returns a [receipt](#receipt). Each call creates a new ID, even if another schedule has the same name and time. To receive the callback, [subscribe separately](/subscriptions).
+Each result gives the source ID, description, check interval in seconds, and event kinds. When `feed` is set, use that name with [get_feed](#get_feed) and check its `status`. When `feed` is null, use `source` in a new catalog feed’s configuration. Servers started with `--no-catalog` omit this tool.
 
-```json create_schedule
+## list_feed_types
+
+Find out which types you can create. Each entry describes its configuration schema and whether it accepts messages by default. Listing the types makes no upstream requests.
+
+```json list_feed_types
+{}
+```
+
+| Type | What produces an event | Configuration |
+| --- | --- | --- |
+| `topic` | A call to [publish](#publish) | None. Omit `type` to use this default. |
+| `clock` | A [deadline](/schedules) passes | `when`, optionally `timezone`, `start`, `until`, `note` and `context` |
+| `aggregate` | An event arrives on any of its inputs | `sources`, a list of 1–64 distinct feed names |
+| `catalog` | A [built-in source](/catalog) detects a change | `source`, one of the IDs in the schema |
+
+Operators can disable the catalog or supply additional types. A feed attached in Python can also appear as `installed` in listings. Only the operator can supply its code.
+
+## create_feed
+
+Create a clock that fires once, one minute from the server’s current time.
+
+```json create_feed
 {
-  "name": "Check FastMCP on PyPI",
-  "when": "in 1m",
-  "topic": "releases",
-  "note": "Check the FastMCP release on PyPI",
-  "context": {"package": "fastmcp"}
+  "name": "review",
+  "type": "clock",
+  "config": {
+    "when": "in 1m",
+    "note": "Review the FastMCP build",
+    "context": {"package": "fastmcp"}
+  }
 }
 ```
 
-| Argument | Type | Meaning |
-| --- | --- | --- |
-| `name` | string, required | Display label, 1–160 characters. |
-| `when` | string, required | A [time expression](/schedules), 1–128 characters. |
-| `timezone` | string | IANA zone. Required for cron and local timestamps without offsets. |
-| `start` | string | Inclusive lower bound and interval anchor. Accepts an ISO time or a delay such as `in 10m`. |
-| `until` | string | Inclusive upper bound. Accepts an ISO time or a delay such as `in 1h` from the request. |
-| `topic` | string | Defaults to `default`. Use 1–96 ASCII letters, digits, or underscores. After the first character, `.`, `/`, and `-` are also allowed. |
-| `note` | string | Up to 4,096 characters. Defaults to an empty string. |
-| `context` | object | JSON object up to 16 KiB when serialized. Defaults to an empty object. |
-
-Keep secrets out of `note` and `context`. Every matching subscriber can receive these values.
+- `name` accepts 1–96 ASCII letters, digits and underscores. After the first character, you can also use `.`, `/` and `-`. Names are case sensitive. A duplicate name fails.
+- `config` holds settings specific to the type. For example, `{"sources":["review","reviews"]}` collects future events from two existing feeds. Each source keeps its own history.
+- `retention` defaults to `24h`. Use a positive whole number followed by `s`, `m`, `h` or `d`, up to 366 days.
+- Set `inbox` to `true` and omit `retention` to keep entries until you delete them or the feed.
+- Set `preview` to `true` to validate the request and preview up to three deadlines without saving or starting the feed. Relative delays are recalculated when you create it.
 
 ### Receipt
 
-`create_schedule` and `update_schedule` return a receipt.
+`create_feed`, `get_feed` and `update_feed` return the current definition and status. `now` is the server’s time. A clock includes its next UTC deadline in `next_at` and up to three local timestamps in `upcoming`. A paused clock has no upcoming times.
 
-- `now` is the server clock in UTC when it resolved this request. All relative times use that same instant.
-- `schedule` contains `id`, `name`, `topic`, `note`, `context`, `rule`, `next_at`, and `paused`. Keep the server-assigned ID for future edits.
-- `upcoming` lists up to three upcoming timestamps in the specified time zone, or UTC by default. A paused schedule returns an empty list.
+`events` maps event types to JSON schemas for `data.payload`. `subscription` gives the event name and arguments to pass to your MCP host. The host still needs to open the subscription.
 
-`rule` records the supplied `when`, the `timezone`, the resolved `first` instant, and any `until` bound. An interval includes `interval_seconds`. A calendar rule includes `cron`. Unused fields are null. `next_at` is the next stored UTC deadline. A paused schedule retains its deadline without firing.
+## list_feeds
 
-## preview_schedule
+List feeds alphabetically. Optional filters `type`, `status` and `inbox` must all match. Status is `active`, `paused`, `completed` or `unavailable`. A feed is unavailable when this server lacks its producer or type.
 
-Returns up to three times without writing to the agenda. Supply `when` and, as needed, `timezone`, `start`, and `until`. This uses the same time calculation as creation. Relative expressions are evaluated anew when you create the schedule.
-
-```json preview_schedule
-{
-  "when": "0 9 * * 1-5",
-  "timezone": "Europe/Paris"
-}
+```json list_feeds
+{"status": "active"}
 ```
 
-## list_schedules
+`limit` defaults to 50 and accepts 1–100. `offset` defaults to zero.
 
-Returns schedule objects ordered by deadline with paused entries last. An empty result means no current schedule matched. Completed and canceled schedules leave the agenda.
+## get_feed
 
-```json list_schedules
-{
-  "topic": "releases",
-  "include_paused": false,
-  "limit": 10
-}
+Inspect a single feed, including the [payload schemas](/reference/event) and the subscription for that feed.
+
+```json get_feed
+{"name": "review"}
 ```
 
-All arguments are optional. `schedule_id` and `topic` narrow the results by exact match. `include_paused` defaults to `true`. `limit` defaults to 50 and must be 1–100. `offset` defaults to zero and must be nonnegative.
+For a running polling feed, `check.status` is `pending` during its first check, `ok` after success, or `retrying` after failure. `check.last_success_at` is null until a check succeeds. A successful check can produce zero events. This diagnostic resets when the producer restarts. Its saved position persists.
 
-## update_schedule
+## update_feed
 
-Supply `schedule_id` and at least one changed field. The result is a new [receipt](#receipt). In this example, replace the ID with the one from your own receipt.
+Pause a feed. Send `paused: false` to resume it.
 
-```json update_schedule
-{
-  "schedule_id": "2748518fe4c142388b1c9ae402c4c14b",
-  "paused": true
-}
+```json update_feed
+{"name": "review", "paused": true}
 ```
 
-| Argument | Effect |
-| --- | --- |
-| `paused` | Set to `true` to suspend, `false` to resume at the next future deadline. |
-| `snooze_until` | Defer the next firing to an ISO time or relative delay such as `in 30m`. Resumes the schedule. |
-| `topic` | Replace the label used for [subscription matching](/subscriptions#choose-a-filter). |
-| `note` | Replace the note. Send an empty string to clear it. |
-| `context` | Replace the entire JSON object. Send `{}` to clear it. |
+- `config` patches the supplied fields. Changing a clock’s timing rule recalculates its deadlines. Replacing an aggregate’s `sources` affects future arrivals. A changed source configuration starts a new checkpoint.
+- `snooze_until` delays the next clock firing to a future time or delay and resumes a paused clock. It must fall at or after the next deadline and within any end time.
+- `retention` changes the expiry of future entries on a regular feed. Inbox mode is fixed at creation.
 
-A snooze must be in the future, at or after the next stored deadline, and within `until`. You cannot pause and snooze in one call. To change the name or timing rule, cancel and recreate the schedule.
+## delete_feed
 
-## cancel_schedule
+Stop the feed and remove its retained events. Existing copies in other feeds remain. An event in transit can still arrive. Returns `false` if the name is absent. To stop an operator-installed producer, pause it.
 
-Pass the required `schedule_id`. Returns `true` if the schedule was removed and `false` if it was already absent. An event already claimed by the timer may still arrive. Other schedules on the same topic and all subscriptions remain in place.
-
-```json cancel_schedule
-{
-  "schedule_id": "2748518fe4c142388b1c9ae402c4c14b"
-}
+```json delete_feed
+{"name": "review"}
 ```
 
 ## publish
 
-Send a [message](/reference/event#message-published) to every client subscribed to `message.published` on the exact `topic`. Subscribe first. This call works even if no one is listening.
+First create an inbox with `create_feed` and `{"name":"reviews","inbox":true}`. Send a message to it.
 
 ```json publish
 {
-  "topic": "reviews",
+  "feed": "reviews",
   "message": "The daylight saving change is ready for review.",
   "context": {"branch": "fix/repeated-hour"}
 }
 ```
 
-`topic` follows the same naming rules as schedule topics. `message` must contain at least one non-whitespace character and can be up to 4,096 characters long. `context` is an optional JSON object of up to 16 KiB. It defaults to `{}`.
+A feed must be active and `publishable`. Each call stores a [`message.published` event](/reference/event) with a new `event_id`, even if nobody is listening. The returned ID confirms storage. It cannot tell you whether an agent acted on the message.
 
-The receipt contains `event_id`, `topic`, and `published_at`. It confirms that Croncierge accepted the message. Only the receiving host can confirm that it acted on it. Each call generates a new event ID, including a repeated call with the same arguments.
+Messages must contain visible text. Messages and clock notes are limited to 4,096 characters each. Optional `context` is a JSON object up to 16 KiB. Keep credentials out of both fields.
+
+## list_events
+
+Read a feed’s retained history, oldest first. This leaves inbox entries and subscription cursors unchanged.
+
+```json list_events
+{"feed": "reviews"}
+```
+
+Pass `next_cursor` as `after` for another page on the same feed. A null cursor means you reached the end. `limit` accepts 1–100 and defaults to 50. This cursor is for the history tool only.
+
+## delete_event
+
+Remove one entry from an inbox, using the `event_id` from `list_events`. This removes it for everyone sharing that inbox. Copies in other feeds are independent. Returns `false` if the entry is already gone.
+
+```json delete_event
+{"feed": "reviews", "event_id": "56d523ae1f87480b8dd90239bce84e80"}
+```

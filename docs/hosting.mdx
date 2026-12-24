@@ -1,6 +1,6 @@
 ---
 title: "Self-hosting"
-description: "Keep one agenda on disk and let different clients set and receive callbacks."
+description: "Run a shared server with persistent feeds, events and optional authentication."
 ---
 
 The smallest installation is one long-running Croncierge process and one SQLite file. Use HTTP when a caller might exit before the callback. The server owns the timer, so it needs to be running when the deadline arrives.
@@ -13,13 +13,13 @@ With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, ru
 uvx croncierge
 ```
 
-Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your MCP host.
+The default Streamable HTTP endpoint is `http://127.0.0.1:8765/mcp`.
 
-Run `uvx croncierge feeds` to [browse built-in feeds](/catalog). Pass `--feed` once per source when starting the server, for example `--feed fastmcp --feed status/github`. The default server makes no feed requests.
+Run `uvx croncierge feeds` to [browse built-in feeds](/catalog). Pass `--feed` once per source when starting the server, for example `--feed fastmcp --feed status/github`. A fresh server makes no upstream requests until a client creates a catalog feed. To restrict sources to those selected with `--feed`, add `--no-catalog`.
 
 If a host can see the tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
 
-## Keep the agenda
+## Keep your data
 
 The default database is `~/.croncierge/schedules.db`. Choose another location with `--db`. Croncierge creates the parent directory and database if needed. Keep the whole directory on a persistent volume so SQLite can manage its journal files.
 
@@ -27,19 +27,23 @@ The default database is `~/.croncierge/schedules.db`. Choose another location wi
 uvx croncierge --db ./data/releases.db --port 8765
 ```
 
-Run one process per agenda. Croncierge holds a lock beside the database while the timer runs. A second process using the same agenda fails at startup. The operating system releases the lock when the process exits. Leave the `.lock` file in place.
+Run one process per database. Croncierge holds a lock beside the database while the timer runs. A second process using the same file fails at startup. The operating system releases the lock when the process exits. Leave the `.lock` file in place.
 
 The process holds the live push connections and a timer that wakes when an earlier deadline is added. A service manager can restart it using the same command. Use a persistent machine or container for this deployment. A platform that stops the process between requests can miss callbacks.
 
 When the server restarts, it fires each overdue schedule once. If an hourly check was due at 09:00 and the server returns at 11:15, the event keeps its 09:00 deadline. The next check is at noon. Manual pauses survive.
 
-A [webhook lease](/webhooks) can survive a restart. The standalone event buffer starts empty. A new push subscription can miss the recovery event if it connects after the timer runs.
+Feed settings, events and upstream checkpoints persist in SQLite. A [webhook lease](/webhooks) uses a separate encrypted store. A fresh subscription starts at the current position, so a client that reconnects after a recovery event needs its saved cursor or [`list_events`](/reference/tools#list_events).
 
-If the timer can't read a due schedule, it logs the schedule ID and keeps the original definition in the `quarantined_schedules` table. Other callbacks continue. Back up the database before inspecting the record. Once you've recovered the definition or created a replacement, `cancel_schedule` with the original ID removes the saved copy.
+The timer marks an unreadable clock as invalid in the `feeds` table and logs its name. Other clocks continue. Back up the database before inspecting or replacing it.
+
+<Warning>
+  Before upgrading an older scheduling server, stop it and back up the database. Croncierge imports saved schedules as clock feeds and preserves their resolved deadlines. Check their new names with `list_feeds`. Update clients to use the new [tools](/reference/tools) and open new [`feed.event` subscriptions](/subscriptions). Old subscription filters do not carry over.
+</Warning>
 
 ## Protect access
 
-Anyone who can access this server can manage every schedule and publish or listen on any topic. Run separate instances with separate data directories and credentials for people who should have independent access. The [managed preview](/managed) handles separate accounts on one service.
+Anyone who can access this server can inspect and manage shared feeds, including inboxes. Filters select events and provide no access control. Run separate instances with separate data directories and credentials for people who should have independent access. The [managed preview](/managed) handles separate accounts on one service.
 
 Set `CRONCIERGE_TOKEN` before launching the server. With OpenSSL installed, this example generates a temporary token without printing it. For a persistent service, store a stable token securely and supply it to both server and client.
 
@@ -48,10 +52,10 @@ export CRONCIERGE_TOKEN="$(openssl rand -hex 32)"
 uvx croncierge
 ```
 
-Configure your MCP host to send the same token in the `Authorization: Bearer <token>` header. The CLI requires this token for an external bind such as `--host 0.0.0.0`. Terminate TLS before sending bearer credentials outside the machine. If you use a reverse proxy, allow streaming responses and long-lived requests.
+Configure the MCP host to send the same token in the `Authorization: Bearer <token>` header. The CLI requires this token for an external bind such as `--host 0.0.0.0`. Terminate TLS before sending bearer credentials outside the machine. Reverse proxies must allow streaming responses and long-lived requests.
 
 <Accordion title="Embed Croncierge with a FastMCP auth provider">
-  The [`create_server`](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) function accepts a [FastMCP auth provider](https://gofastmcp.com/docs/servers/auth/authentication). This example gives one trusted operator access to the shared agenda. Save it as `private_server.py`, set `CRONCIERGE_TOKEN`, and start it from any directory containing the script.
+  The [`Croncierge`](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) class accepts a [FastMCP auth provider](https://gofastmcp.com/docs/servers/auth/authentication). This example gives one trusted operator access to all feeds. Save it as `private_server.py`, set `CRONCIERGE_TOKEN`, and run it from the directory containing the script.
 
   ```bash
   uv run --no-project --with croncierge python private_server.py
@@ -62,7 +66,7 @@ Configure your MCP host to send the same token in the `Authorization: Bearer <to
 
   from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
-  from croncierge import create_server
+  from croncierge import Croncierge
 
   token = os.environ["CRONCIERGE_TOKEN"]
   if not token:
@@ -70,7 +74,7 @@ Configure your MCP host to send the same token in the `Authorization: Bearer <to
   auth = StaticTokenVerifier(
       tokens={token: {"client_id": "owner", "sub": "owner", "scopes": ["schedule"]}}
   )
-  server = create_server("data/private.db", auth=auth)
+  server = Croncierge("data/private.db", auth=auth)
 
   if __name__ == "__main__":
       server.run(transport="http", host="127.0.0.1", port=8765)
@@ -79,7 +83,7 @@ Configure your MCP host to send the same token in the `Authorization: Bearer <to
 
 ## Run with one host
 
-A desktop host can launch Croncierge over standard input and output. In hosts that read an `mcpServers` object, set the command to `uvx`. Use the absolute path to `uvx` if the host cannot find it. Use a separate database if you already have an HTTP server running.
+A desktop host can launch Croncierge over standard input and output. In hosts that read an `mcpServers` object, use `uvx` as the command or supply its absolute path if the desktop host cannot find it. A separate database avoids conflicts with a running HTTP server.
 
 ```json
 {
@@ -92,6 +96,6 @@ A desktop host can launch Croncierge over standard input and output. In hosts th
 }
 ```
 
-For two hosts sharing one agenda, run a single HTTP server and connect both clients to its URL. Give independent stdio hosts separate `--db` paths.
+For two hosts sharing feeds, run a single HTTP server and connect both clients to its URL. Give independent stdio hosts separate `--db` paths.
 
 The stdio process normally exits with the host. Its database survives, but no timer runs while it is closed. Use HTTP for bearer authentication or webhooks. Leave `CRONCIERGE_TOKEN` unset for stdio.

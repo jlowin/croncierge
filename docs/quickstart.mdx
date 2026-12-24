@@ -1,51 +1,85 @@
 ---
 title: "Quickstart"
-description: "Start Croncierge, connect your agent, and receive a scheduled callback over MCP."
+sidebarTitle: "Quickstart"
+description: "Run Croncierge locally and verify that a client receives a scheduled callback after the original caller exits."
 ---
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use an MCP host that supports the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) to receive callbacks.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and start the server.
 
-<Steps>
-  <Step title="Start Croncierge">
-    Run the server and leave the terminal open.
+```bash
+uvx croncierge
+```
 
-    ```bash
-    uvx croncierge
-    ```
+Leave the server running at `http://127.0.0.1:8765/mcp` while the client connects.
 
-    Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your agent’s MCP settings.
+## Receive a callback
+
+The viewer, an agent host, and the command line can each open a subscription and schedule a callback. The viewer and command line require no model or API key.
+
+<Tabs>
+  <Tab title="Agent host">
+    Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in a local host that supports [MCP Events](https://modelcontextprotocol.io/extensions/events/overview).
 
     <Accordion title="Connect with Claude Code">
-      Use Claude Code 2.1.345 or later and an account and model eligible for the [MCP Events beta](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server). In a second terminal, register Croncierge and start Claude Code.
+      Use Claude Code 2.1.345 or later with an account and model eligible for the [MCP Events beta](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server).
 
       ```bash
       claude mcp add --transport http croncierge http://127.0.0.1:8765/mcp
       CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude
       ```
 
-      Approve the subscription when prompted. Quitting Claude Code or running `/clear` ends the subscription.
+      Approve the subscription when prompted. Quitting Claude Code or running `/clear` ends it.
     </Accordion>
 
-    If your host launches MCP servers itself, [configure it to run `uvx croncierge --stdio`](/hosting#run-with-one-host).
-  </Step>
-  <Step title="Subscribe to callbacks">
-    Ask the agent to subscribe first so it can receive the callback when it fires.
+    This request opens the subscription before the clock starts, so the host has time to confirm delivery is available.
 
-    > Subscribe to Croncierge’s `schedule.fired` event on the `meetings` topic. When a callback arrives, show me the note and check my calendar for conflicts in the next four hours.
+    > Subscribe to Croncierge’s `feed.event` with `{"feeds":["first-call"]}`. Once the subscription is active, create a clock feed named `first-call` for 30 seconds from now and return the deadline. When the event arrives, report its ID and compare its timestamp with the deadline.
 
-    Keep the subscribing session open for this exercise.
-  </Step>
-  <Step title="Book a callback">
-    Once the agent confirms the subscription, ask it to create a one-time schedule.
+    Keep the host connected after it returns the deadline. The first response confirms creation of the clock. The later response with the event ID confirms delivery.
 
-    > Book a callback in one minute on `meetings` with the note “I need 30 minutes to prepare for the design review.” Show me the schedule ID.
+    Cloud hosts need a reachable, [protected server](/hosting#protect-access) because the loopback address is local to the machine running Croncierge.
+  </Tab>
+  <Tab title="Terminal">
+    In a second terminal, open a push subscription for the feed name `first-call`.
 
-    You get a schedule ID now. In a minute, the agent receives the note and can check for conflicts if it has calendar access. Compare the schedule ID in the event with the one on the receipt.
-  </Step>
-</Steps>
+    ```bash
+    uvx croncierge listen first-call --once
+    ```
 
-## Use two agents
+    Once the listener prints **Listening**, use a third terminal to create the clock through MCP.
 
-With the HTTP server still running, connect a second agent to the same URL and ask it to book another callback on `meetings`. Once that agent has the receipt, close it. The first agent’s subscription remains open and receives the event.
+    ```bash
+    uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed \
+      --input-json '{"name":"first-call","type":"clock","config":{"when":"in 8s","note":"Check the callback time"}}' --json
+    ```
 
-Try a [topic message](/subscriptions#receive-a-message) next. A sending agent can publish as soon as it finishes a task. If your host only supports tools, you can still manage schedules and send messages. You can [watch a callback arrive](/inspect) with the included FastMCP worker.
+    The caller prints a receipt and returns to the shell. About eight seconds later, the listener prints one `feed.event` and exits. The value of `structured_content.next_at` in the receipt should match `data.payload.scheduled_for` in the event.
+
+    Use a new name in both commands on subsequent runs because the completed clock remains available while its event is retained.
+  </Tab>
+  <Tab title="Live viewer">
+    The [event viewer](/inspect) requires a source checkout. In a second terminal, clone the repository and connect the viewer to the running server.
+
+    ```bash
+    git clone https://github.com/jlowin/croncierge.git
+    cd croncierge
+    uv run --locked croncierge dev demo --url http://127.0.0.1:8765/mcp
+    ```
+
+    Enter a note and select **Wake me in 8s**. The **Caller exited** entry in the activity log shows the deadline that Croncierge returned to the caller. A separate worker stays connected to receive the callback.
+
+    Expand **Wake-up received** to find the original note in `event.data.payload.note`. The worker passes the event to a second MCP server and reads back the saved receipt. **Copy receipt path** gives the location of that file.
+  </Tab>
+</Tabs>
+
+## Checking delivery
+
+The [`list_events`](/reference/tools#list_events) tool retrieves a feed’s retained history, including events that occurred before the subscription opened.
+
+```bash
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp list_events feed=first-call
+```
+
+If the event appears in history but the listener missed it, check the subscription’s feed name and whether the receiving host stayed connected. The viewer generates its own feed names, listed under **View schedules**.
+
+The same [subscription](/subscriptions) can receive events produced by other clients of this server. The [inbox guide](/inboxes) covers messages that arrive while a recipient is offline.

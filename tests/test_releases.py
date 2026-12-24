@@ -11,6 +11,7 @@ import httpx2
 import pytest
 from cryptography.fernet import Fernet
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp_events import (
     EventsClientExtension,
@@ -38,7 +39,7 @@ from croncierge import (
     releases,
 )
 from croncierge.cli import main
-from croncierge.releases import RELEASE_EVENT, fastmcp_releases, poll_releases
+from croncierge.releases import fastmcp_releases, poll_releases
 from croncierge.webhooks import encrypted_store
 
 SIMPLE = "https://pypi.org/simple/fastmcp/"
@@ -200,24 +201,33 @@ def events_client(target, **options):
     return Client(target, extensions=[EventsClientExtension()], **options)
 
 
-async def test_release_event_is_opt_in(tmp_path):
+async def test_release_feed_is_opt_in(tmp_path):
     async with events_client(create_server(tmp_path / "agenda.db")) as client:
-        assert RELEASE_EVENT not in {event.name for event in await list_events(client)}
+        assert [event.name for event in await list_events(client)] == [FEED_EVENT]
+        with pytest.raises(ToolError):
+            await client.call_tool("get_feed", {"name": "fastmcp"})
 
 
 async def test_release_push_matches_wire_poll_and_typed_discovery(tmp_path, live_index):
     feed, ready, settled, publish, uploaded = live_index
-    server = create_server(tmp_path / "agenda.db", feeds=[feed])
+    database = tmp_path / "agenda.db"
+    server = create_server(database, feeds=[feed])
+    filters = {"feeds": ["fastmcp"], "types": ["pypi.release"]}
     async with events_client(server) as client, asyncio.timeout(10):
         await ready.wait()
-        event_types = {event.name: event for event in await list_events(client)}
-        release_type = event_types[RELEASE_EVENT]
-        schema = release_type.input_schema["properties"]["level"]
-        assert set(schema["enum"]) == {"all", "minor", "major"}
-        assert schema["default"] == "all"
+        assert [event.name for event in await list_events(client)] == [FEED_EVENT]
+        result = await client.call_tool("get_feed", {"name": "fastmcp"})
+        details = result.structured_content
+        assert details is not None
+        schema = details["events"]["pypi.release"]
+        assert set(schema["properties"]["kind"]["enum"]) == {"major", "minor", "patch"}
+        assert schema["properties"]["version"]["type"] == "string"
 
         subscription = subscribe_events(
-            client, RELEASE_EVENT, {"level": "minor"}, delivery="push"
+            client,
+            FEED_EVENT,
+            {**filters, "kinds": ["minor", "major"]},
+            delivery="push",
         )
         async with (
             aclosing(aiter(subscription)) as stream,
@@ -233,60 +243,67 @@ async def test_release_push_matches_wire_poll_and_typed_discovery(tmp_path, live
         await settled.wait()
 
         kinds = {"4.2.11": "patch", "4.3.0": "minor", "5.0.0": "major"}
-        for level, expected in (
+        ids = {}
+        for selection, expected in (
             (None, set(kinds)),
-            ("minor", {"4.3.0", "5.0.0"}),
-            ("major", {"5.0.0"}),
+            (["minor", "major"], {"4.3.0", "5.0.0"}),
+            (["major"], {"5.0.0"}),
         ):
-            arguments = None if level is None else {"level": level}
-            result = await poll_events_mcp(
-                client, RELEASE_EVENT, arguments, cursor=cursor
-            )
-            by_version = {event.data["version"]: event for event in result.events}
+            args = filters if selection is None else {**filters, "kinds": selection}
+            result = await poll_events_mcp(client, FEED_EVENT, args, cursor=cursor)
+            by_version = {
+                event.data["payload"]["version"]: event for event in result.events
+            }
             assert len(result.events) == len(expected)
             assert set(by_version) == expected
-            if level == "minor":
+            if selection == ["minor", "major"]:
                 assert pushed in result.events
             for version, event in by_version.items():
-                assert event.name == RELEASE_EVENT
-                assert event.event_id == f"{RELEASE_EVENT}:{version}"
-                assert event.data["kind"] == kinds[version]
-                assert (
-                    event.data["url"] == f"https://pypi.org/project/fastmcp/{version}/"
-                )
-                assert datetime.fromisoformat(event.data["published_at"]) == uploaded
+                assert event.name == FEED_EVENT
+                assert event.data["feed"] == "fastmcp"
+                assert event.data["type"] == "pypi.release"
+                assert event.event_id == ids.setdefault(version, event.event_id)
+                payload = event.data["payload"]
+                assert payload["project"] == "fastmcp"
+                assert payload["kind"] == kinds[version]
+                assert payload["url"] == f"https://pypi.org/project/fastmcp/{version}/"
+                assert datetime.fromisoformat(payload["published_at"]) == uploaded
+        assert len(set(ids.values())) == len(kinds)
+
+    restarted = create_server(database, feeds=[feed])
+    async with events_client(restarted) as client:
+        replay = await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
+    assert {e.data["payload"]["version"]: e.event_id for e in replay.events} == ids
 
 
-async def test_publishing_to_release_named_topic_does_not_forge_release(
-    tmp_path, live_index
-):
+async def test_publishing_to_release_feed_does_not_forge_release(tmp_path, live_index):
     feed, ready, _, _, _ = live_index
     server = create_server(tmp_path / "agenda.db", feeds=[feed])
     async with events_client(server) as client, asyncio.timeout(10):
         await ready.wait()
-        cursor = (await poll_events_mcp(client, RELEASE_EVENT)).cursor
-        await client.call_tool(
-            "publish",
-            {
-                "topic": RELEASE_EVENT,
-                "message": "FastMCP 99.0.0",
-                "context": {"version": "99.0.0"},
-            },
-        )
-        assert not (await poll_events_mcp(client, RELEASE_EVENT, cursor=cursor)).events
+        filters = {"types": ["pypi.release"]}
+        cursor = (await poll_events_mcp(client, FEED_EVENT, filters)).cursor
+        message = {"message": "FastMCP 99.0.0", "context": {"version": "99.0.0"}}
+        with pytest.raises(ToolError):
+            await client.call_tool("publish", {"feed": "fastmcp", **message})
+        await client.call_tool("create_feed", {"name": "pypi.release"})
+        await client.call_tool("publish", {"feed": "pypi.release", **message})
+        assert not (
+            await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
+        ).events
 
 
-@pytest.mark.parametrize("event_name", [RELEASE_EVENT, FEED_EVENT])
+@pytest.mark.parametrize("feed_name", ["fastmcp", "status/github"])
 async def test_feed_reaches_persisted_signed_webhook_after_restart(
-    tmp_path, live_index, event_name
+    tmp_path, live_index, feed_name
 ):
     source, ready, _, publish, _ = live_index
-    arguments = None
-    expected_key = f"{RELEASE_EVENT}:4.2.11"
-    expected_fields = {"version": "4.2.11"}
-    if event_name == FEED_EVENT:
-        arguments = {"feed": "status/github", "kind": "resolved"}
-        expected_key = "status/github:incident:close"
+    arguments = {"feeds": [feed_name]}
+    expected_type = "pypi.release"
+    expected_fields = {"version": "4.2.11", "project": "fastmcp"}
+    if feed_name == "status/github":
+        arguments["kinds"] = ["resolved"]
+        expected_type = "status/github"
         expected_fields = {"feed": "status/github", "kind": "resolved"}
         ready = asyncio.Event()
         updated = asyncio.Event()
@@ -344,6 +361,9 @@ async def test_feed_reaches_persisted_signed_webhook_after_restart(
                 ssl_context=tls,
                 store=encrypted_store(tmp_path / "leases", key),
                 interval=0.1,
+                # A canceled sender's claim lasts three POST timeouts plus
+                # the interval. Give the loopback restart time to take over.
+                timeout=1.0,
             )
             return create_server(
                 tmp_path / "agenda.db", auth=auth, webhooks=hooks, feeds=[source]
@@ -355,35 +375,33 @@ async def test_feed_reaches_persisted_signed_webhook_after_restart(
         ):
             await ready.wait()
             target = origin + "/release"
-            if event_name == FEED_EVENT:
-                with pytest.raises(MCPError, match="Unknown or disabled feed") as error:
-                    await subscribe_webhook(
-                        host,
-                        FEED_EVENT,
-                        {"feed": "status/claude"},
-                        url=target,
-                        secret=secret,
-                        ttl_ms=300_000,
-                    )
-                assert error.value.error.code == INVALID_PARAMS
+            with pytest.raises(MCPError) as error:
+                await subscribe_webhook(
+                    host, FEED_EVENT, {}, url=target, secret=secret, ttl_ms=300_000
+                )
+            assert error.value.error.code == INVALID_PARAMS
             lease = await subscribe_webhook(
-                host, event_name, arguments, url=target, secret=secret, ttl_ms=300_000
+                host, FEED_EVENT, arguments, url=target, secret=secret, ttl_ms=300_000
             )
 
-        if event_name == FEED_EVENT:
+        if feed_name == "status/github":
             updated.set()
         else:
             publish("4.2.11")
         async with serve(app()):
             subscription_id, event = await incoming.get()
         assert subscription_id == lease.id
-        assert event["eventId"] == expected_key
-        assert {key: event["data"][key] for key in expected_fields} == expected_fields
+        assert event["name"] == FEED_EVENT
+        assert event["eventId"]
+        assert event["data"]["feed"] == feed_name
+        assert event["data"]["type"] == expected_type
+        payload = event["data"]["payload"]
+        assert {key: payload[key] for key in expected_fields} == expected_fields
         assert incoming.empty()
 
 
 @pytest.mark.parametrize(
-    "arguments", [{"level": "patch"}, {"level": "all", "topic": "test"}]
+    "arguments", [{"kinds": "patch"}, {"all": True, "feeds": ["fastmcp"]}]
 )
 async def test_release_poll_rejects_invalid_filter(tmp_path, live_index, arguments):
     feed, _, _, _, _ = live_index
@@ -391,7 +409,7 @@ async def test_release_poll_rejects_invalid_filter(tmp_path, live_index, argumen
         create_server(tmp_path / "agenda.db", feeds=[feed])
     ) as client:
         with pytest.raises(MCPError):
-            await poll_events_mcp(client, RELEASE_EVENT, arguments)
+            await poll_events_mcp(client, FEED_EVENT, arguments)
 
 
 async def test_cli_enables_fastmcp_feed(tmp_path, monkeypatch, live_index):
@@ -413,7 +431,10 @@ async def test_cli_enables_fastmcp_feed(tmp_path, monkeypatch, live_index):
         serve(server.http_app()) as (base, _),
         events_client(base + "/mcp") as client,
     ):
-        assert RELEASE_EVENT in {event.name for event in await list_events(client)}
+        assert [event.name for event in await list_events(client)] == [FEED_EVENT]
+        result = await client.call_tool("get_feed", {"name": "fastmcp"})
+        assert result.structured_content is not None
+        assert set(result.structured_content["events"]) == {"pypi.release"}
 
 
 def test_cli_rejects_unknown_feed(tmp_path, monkeypatch, capsys):

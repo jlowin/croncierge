@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp_events import (
     EventsClientExtension,
     list_events,
@@ -18,9 +19,7 @@ from mcp_types import INVALID_PARAMS
 from support import serve
 
 from croncierge import (
-    EVENT,
     FEED_EVENT,
-    MESSAGE_EVENT,
     Batch,
     FeedUpdate,
     available_feeds,
@@ -47,27 +46,76 @@ def test_catalog_lists_available_sources_and_stable_subscription_arguments():
     assert len(catalog) == len(result)
     assert CATALOG_SAMPLE <= catalog.keys()
     for info in result:
+        assert get_feed(info.id).name == info.id
         assert info.description.strip()
         assert info.every_seconds > 0
         assert info.kinds
     assert catalog[UV].event == FEED_EVENT
-    assert catalog[UV].arguments == {"feed": UV}
+    assert catalog[UV].arguments == {"feeds": [UV]}
     assert "release" in catalog[UV].kinds
-    assert catalog["fastmcp"].event == "fastmcp.released"
-    assert catalog["fastmcp"].arguments == {"level": "all"}
+    assert catalog["fastmcp"].event == FEED_EVENT
+    assert catalog["fastmcp"].arguments == {"feeds": ["fastmcp"]}
 
 
-async def test_default_server_does_not_advertise_catalog_feeds(tmp_path):
+async def test_default_server_advertises_broker_without_installed_catalog_feeds(
+    tmp_path,
+):
     server = create_server(tmp_path / "agenda.db")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
-        assert {event.name for event in await list_events(client)} == {
-            EVENT,
-            MESSAGE_EVENT,
+        assert [event.name for event in await list_events(client)] == [FEED_EVENT]
+        feeds = await client.call_tool("list_feeds", {})
+        assert feeds.structured_content == {"result": []}
+        types = await client.call_tool("list_feed_types", {})
+        assert types.structured_content is not None
+        available = {item["type"]: item for item in types.structured_content["result"]}
+        assert {"topic", "clock", "aggregate", "catalog"} <= available.keys()
+        assert available["topic"]["publishable"]
+        assert not available["catalog"]["publishable"]
+        assert available["catalog"]["description"]
+        assert "source" in available["catalog"]["config_schema"]["properties"]
+
+
+async def test_catalog_tool_searches_source_and_description_offline(
+    tmp_path, monkeypatch
+):
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("Catalog discovery must not contact upstream")
+
+    monkeypatch.setattr("croncierge.catalog._client", unexpected_read)
+    monkeypatch.setattr("croncierge.releases._client", unexpected_read)
+    async with Client(create_server(tmp_path / "agenda.db")) as client:
+        result = await client.call_tool("list_catalog", {})
+        rows = {row["source"]: row for row in result.structured_content["result"]}
+        assert CATALOG_SAMPLE <= rows.keys()
+        assert all(row["feed"] is row["status"] is None for row in rows.values())
+        assert rows["fastmcp"] == {
+            "source": "fastmcp",
+            "description": "Stable FastMCP releases on PyPI",
+            "every_seconds": get_feed("fastmcp").every,
+            "kinds": ["major", "minor", "patch"],
+            "feed": None,
+            "status": None,
         }
-        assert "list_feeds" not in {tool.name for tool in await client.list_tools()}
+        for query in ("FASTMCP", "sTaBlE FaStMcP ReLeAsEs"):
+            result = await client.call_tool("list_catalog", {"query": query})
+            assert result.structured_content["result"] == [rows["fastmcp"]]
+        result = await client.call_tool(
+            "list_catalog", {"query": "no-source-by-this-name"}
+        )
+        assert result.structured_content["result"] == []
+        with pytest.raises(ToolError, match="list_catalog"):
+            await client.call_tool(
+                "create_feed",
+                {"name": "missing", "type": "catalog", "config": {"source": "nope"}},
+            )
 
 
-async def test_legacy_feed_keeps_its_existing_event(tmp_path, monkeypatch):
+async def test_disable_catalog_hides_catalog_tool(tmp_path):
+    async with Client(create_server(tmp_path / "agenda.db", catalog=False)) as client:
+        assert "list_catalog" not in {tool.name for tool in await client.list_tools()}
+
+
+async def test_installed_fastmcp_feed_exposes_typed_schema(tmp_path, monkeypatch):
     source = get_feed("fastmcp")
 
     async def read(self, cursor):
@@ -76,11 +124,67 @@ async def test_legacy_feed_keeps_its_existing_event(tmp_path, monkeypatch):
     monkeypatch.setattr(type(source), "poll", read)
     server = create_server(tmp_path / "agenda.db", feeds=[source])
     async with Client(server, extensions=[EventsClientExtension()]) as client:
-        assert {event.name for event in await list_events(client)} == {
-            EVENT,
-            MESSAGE_EVENT,
-            "fastmcp.released",
+        [event] = await list_events(client)
+        assert event.name == FEED_EVENT
+        result = await client.call_tool("get_feed", {"name": "fastmcp"})
+        details = result.structured_content
+        assert details is not None
+        assert details["type"] == "installed"
+        assert details["subscription"] == {
+            "name": FEED_EVENT,
+            "arguments": {"feeds": ["fastmcp"]},
         }
+        assert (
+            details["events"]["pypi.release"]["properties"]["version"]["type"]
+            == "string"
+        )
+
+
+async def test_dynamic_catalog_feed_can_be_paused_and_resumed(tmp_path, monkeypatch):
+    async def read(self, cursor):
+        return None
+
+    monkeypatch.setattr(type(get_feed("fastmcp")), "poll", read)
+    async with Client(create_server(tmp_path / "agenda.db")) as client:
+        await client.call_tool(
+            "create_feed",
+            {
+                "name": "release-watch",
+                "type": "catalog",
+                "config": {"source": "fastmcp"},
+            },
+        )
+        for paused, expected in [(True, "paused"), (False, "active")]:
+            await client.call_tool(
+                "update_feed", {"name": "release-watch", "paused": paused}
+            )
+            result = await client.call_tool("get_feed", {"name": "release-watch"})
+            details = result.structured_content
+            assert details is not None
+            assert details["status"] == expected
+            assert details["config"] == {"source": "fastmcp"}
+            assert set(details["events"]) == {"pypi.release"}
+            for query in ("faStMcP", "RELEASE-WATCH"):
+                rows = await client.call_tool("list_catalog", {"query": query})
+                [row] = rows.structured_content["result"]
+                assert row["source"] == "fastmcp"
+                assert row["feed"] == "release-watch"
+                assert row["status"] == expected
+        with pytest.raises(ToolError, match="release-watch"):
+            await client.call_tool(
+                "create_feed",
+                {
+                    "name": "duplicate",
+                    "type": "catalog",
+                    "config": {"source": "fastmcp"},
+                },
+            )
+        with pytest.raises(ToolError, match="release-watch"):
+            await client.call_tool("get_feed", {"name": "fastmcp"})
+        with pytest.raises(ToolError):
+            await client.call_tool(
+                "publish", {"feed": "release-watch", "message": "fake release"}
+            )
 
 
 async def test_catalog_feed_cannot_emit_for_another_source(monkeypatch):
@@ -101,48 +205,16 @@ async def test_catalog_feed_cannot_emit_for_another_source(monkeypatch):
         await source.read(None)
 
 
-async def test_servers_advertise_and_validate_only_their_own_feed_ids(
-    tmp_path, monkeypatch
-):
-    uv = get_feed(UV)
-    status = get_feed(STATUS)
-
-    async def read(self, cursor):
-        return None
-
-    monkeypatch.setattr(type(uv), "poll", read)
-    monkeypatch.setattr(type(status), "poll", read)
-    first = create_server(tmp_path / "uv.db", feeds=[uv])
-    second = create_server(tmp_path / "status.db", feeds=[status])
-    async with (
-        asyncio.timeout(10),
-        Client(first, extensions=[EventsClientExtension()]) as uv_client,
-        Client(second, extensions=[EventsClientExtension()]) as status_client,
-    ):
-        for client, identifier in ((uv_client, UV), (status_client, STATUS)):
-            [event] = [
-                item for item in await list_events(client) if item.name == FEED_EVENT
-            ]
-            assert event.input_schema is not None
-            assert event.input_schema["required"] == ["feed"]
-            assert event.input_schema["properties"]["feed"]["enum"] == [identifier]
-            result = await poll_events_mcp(client, FEED_EVENT, {"feed": identifier})
+async def test_subscription_can_target_a_feed_not_yet_installed(tmp_path):
+    server = create_server(tmp_path / "agenda.db")
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        for identifier in (UV, STATUS, "future/topic"):
+            result = await poll_events_mcp(client, FEED_EVENT, {"feeds": [identifier]})
             assert result.cursor is not None
-
-        for arguments, message in (
-            ({"feed": STATUS}, "Unknown or disabled feed"),
-            ({"feed": "unknown/feed"}, "Unknown or disabled feed"),
-            ({}, "feed"),
-        ):
-            with pytest.raises(MCPError, match=message) as poll_error:
-                await poll_events_mcp(uv_client, FEED_EVENT, arguments)
-            assert poll_error.value.error.code == INVALID_PARAMS
-
-            stream = subscribe_events(uv_client, FEED_EVENT, arguments, delivery="push")
-            async with aclosing(aiter(stream)) as pushed:
-                with pytest.raises(MCPError, match=message) as push_error:
-                    await anext(pushed)
-            assert push_error.value.error.code == INVALID_PARAMS
+            assert not result.events
+        with pytest.raises(MCPError) as error:
+            await poll_events_mcp(client, FEED_EVENT, {})
+        assert error.value.error.code == INVALID_PARAMS
 
 
 async def test_enabled_catalog_sources_share_a_filtered_mcp_event(
@@ -183,50 +255,37 @@ async def test_enabled_catalog_sources_share_a_filtered_mcp_event(
         assert tools["list_feeds"].annotations.read_only_hint is True
         catalog = await client.call_tool("list_feeds", {})
         assert catalog.structured_content is not None
-        receipts = {info["id"]: info for info in catalog.structured_content["result"]}
+        receipts = {info["name"]: info for info in catalog.structured_content["result"]}
         assert receipts.keys() == {UV, STATUS, "fastmcp"}
-        assert receipts[UV]["event"] == FEED_EVENT
-        assert receipts[UV]["arguments"] == {"feed": UV}
-        assert receipts[STATUS]["event"] == FEED_EVENT
-        assert receipts[STATUS]["arguments"] == {"feed": STATUS}
-        assert receipts["fastmcp"]["event"] == "fastmcp.released"
-        assert receipts["fastmcp"]["arguments"] == {"level": "all"}
+        assert all(info["type"] == "installed" for info in receipts.values())
 
-        events = {event.name: event for event in await list_events(client)}
-        assert set(events) == {EVENT, MESSAGE_EVENT, FEED_EVENT, "fastmcp.released"}
-        schema = events[FEED_EVENT].input_schema
-        assert schema is not None
-        assert schema["required"] == ["feed"]
-        assert set(schema["properties"]) == {"feed", "kind"}
+        [event_type] = await list_events(client)
+        assert event_type.name == FEED_EVENT
+        assert set(event_type.input_schema["properties"]) == {
+            "feeds",
+            "types",
+            "kinds",
+            "all",
+        }
 
         filters = (
-            {"feed": UV, "kind": "release"},
-            {"feed": UV},
-            {"feed": UV, "kind": "investigating"},
-            {"feed": STATUS},
+            {"feeds": [UV], "types": ["github.release"], "kinds": ["release"]},
+            {"feeds": [UV]},
+            {"feeds": [UV], "kinds": ["investigating"]},
+            {"feeds": [STATUS]},
         )
         cursors = [
             (await poll_events_mcp(client, FEED_EVENT, args)).cursor for args in filters
         ]
-        message_args = {"topic": FEED_EVENT}
-        message_cursor = (
-            await poll_events_mcp(client, MESSAGE_EVENT, message_args)
-        ).cursor
-        fake = await client.call_tool(
-            "publish",
-            {
-                **message_args,
-                "message": "Impersonation attempt",
-                "context": update.model_dump(mode="json"),
-            },
-        )
-        assert fake.structured_content is not None
-        [message] = (
-            await poll_events_mcp(
-                client, MESSAGE_EVENT, message_args, cursor=message_cursor
+        with pytest.raises(ToolError):
+            await client.call_tool(
+                "publish",
+                {
+                    "feed": UV,
+                    "message": "Impersonation attempt",
+                    "context": update.model_dump(mode="json"),
+                },
             )
-        ).events
-        assert message.event_id == fake.structured_content["event_id"]
         assert not (
             await poll_events_mcp(client, FEED_EVENT, filters[0], cursor=cursors[0])
         ).events
@@ -238,8 +297,10 @@ async def test_enabled_catalog_sources_share_a_filtered_mcp_event(
             seed.set_result(Batch(cursor="next", events={"release-123": update}))
             event = await anext(pushed)
         assert event.name == FEED_EVENT
-        assert event.event_id == f"{UV}:release-123"
-        assert FeedUpdate.model_validate(event.data) == update
+        assert event.event_id
+        assert event.data["feed"] == UV
+        assert event.data["type"] == "github.release"
+        assert FeedUpdate.model_validate(event.data["payload"]) == update
         for args, cursor, expected in zip(
             filters, cursors, ([event.event_id], [event.event_id], [], []), strict=True
         ):
@@ -256,7 +317,7 @@ def test_cli_catalog_lists_sources_without_starting_the_server(
     def unexpected_server(*args, **kwargs):
         pytest.fail("Catalog listing must not construct a server or open an agenda")
 
-    monkeypatch.setattr("croncierge.cli.create_server", unexpected_server)
+    monkeypatch.setattr("croncierge.cli.Croncierge", unexpected_server)
     main()
     output = capsys.readouterr().out
     assert all(item in output for item in CATALOG_SAMPLE)
@@ -278,7 +339,7 @@ def test_cli_rejects_duplicate_and_unknown_feeds_before_starting(
     def unexpected_server(*args, **kwargs):
         pytest.fail("Invalid feed IDs must be rejected before constructing a server")
 
-    monkeypatch.setattr("croncierge.cli.create_server", unexpected_server)
+    monkeypatch.setattr("croncierge.cli.Croncierge", unexpected_server)
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
@@ -290,14 +351,14 @@ def test_cli_accepts_repeated_feeds(tmp_path, monkeypatch):
     db = tmp_path / "agenda.db"
     launched = []
 
-    def capture(database, *, auth, webhooks, feeds):
-        launched.append((database, [source.name for source in feeds]))
+    def capture(database, *, auth, webhooks, feeds, catalog):
+        launched.append((database, [source.name for source in feeds], catalog))
         return FastMCP("test")
 
     monkeypatch.setattr(
         sys, "argv", ["croncierge", "--db", str(db), "--feed", UV, "--feed", STATUS]
     )
-    monkeypatch.setattr("croncierge.cli.create_server", capture)
+    monkeypatch.setattr("croncierge.cli.Croncierge", capture)
     monkeypatch.setattr(FastMCP, "run", lambda server, **kwargs: None)
     main()
-    assert launched == [(str(db), [get_feed(UV).name, get_feed(STATUS).name])]
+    assert launched == [(str(db), [get_feed(UV).name, get_feed(STATUS).name], True)]
