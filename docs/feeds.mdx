@@ -43,12 +43,6 @@ On the first successful check, Croncierge records the versions already on PyPI a
 
 In this example, `published_at` is the first eligible file’s upload time. The envelope’s `timestamp` is when Croncierge emitted the event. The [`publish` tool](/reference/tools#publish) always produces `message.published`, even if a caller names the topic `fastmcp.released`. Subscribe by event name to follow the built-in feed.
 
-## Run the watcher in Dagster
-
-If one check discovers two releases, Dagster gives you two runs. You can inspect or retry either announcement independently. From a Croncierge checkout, [try a check now](/dagster) with `uv run --locked croncierge dev dagster`. The walkthrough opens a local Dagster project and a live MCP listener.
-
-You can run any polling feed that returns `Message` objects with [`feed_sensor(my_feed)`](/dagster#run-your-own-feed). Only the publisher needs Dagster.
-
 ## Write a feed
 
 Suppose one agent builds a Python package and a second agent checks the wheel. Implement `Feed.poll` to watch `dist/` for new or rebuilt wheels. Save this as `wheels.py` in the root of the Python project you want to build.
@@ -110,6 +104,31 @@ Give each item a stable string key. Croncierge combines it with the feed name to
 The **source cursor** lives in the agenda’s SQLite file. The **subscriber cursor** belongs to each receiving host and refers to a bounded, in-memory replay buffer. Restarting the server preserves the source’s place and clears that buffer. A new subscription starts with the next event.
 
 Only the server operator installs feed code. Keep credentials out of cursors and payloads. MCP clients cannot register a URL to poll or upload a feed.
+
+## Run a single check
+
+If a service already schedules your checks, let it call `await source.read(cursor)` once per run. Start Croncierge without that feed enabled so only one process checks the source.
+
+For a feed that returns `Message` objects, a worker with a FastMCP client can [publish each result](/subscriptions#publish-from-a-service) over MCP.
+
+```python
+async def check_once(source, cursor, client):
+    batch = await source.read(cursor)
+    if batch is None:
+        return cursor
+    if not batch.events:
+        return batch.cursor
+    async with client:
+        for key, message in batch.events.items():
+            payload = message.model_dump(mode="json")
+            payload["context"]["source_id"] = f"{source.name}:{key}"
+            await client.call_tool("publish", payload)
+    return batch.cursor
+```
+
+Save the returned cursor after the check succeeds, including when a baseline contains no messages. If the run fails partway through a batch, retry with the previous cursor. Each call to `publish` creates a new `message.published` event ID. Subscribers can use `data.context.source_id` to recognize the same item on a retry.
+
+For a typed feed, select the fields you want to share and build a `Message` first. Only the built-in FastMCP watcher emits `fastmcp.released` with release-level filters.
 
 ## Forward an MCP event
 

@@ -32,6 +32,4 @@ Have a reviewer subscribe to `message.published` with `{"topic":"reviews"}`. An 
 
 Start the server with `uvx croncierge --feed fastmcp`. Croncierge records existing versions on PyPI, then checks every five minutes. Ask your agent to subscribe to `fastmcp.released` with `level="minor"` for new major and minor versions. Use `"all"` to include patch releases.
 
-To connect a new source, implement [`Feed` or `MCPFeed`](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx). To run a polling feed in [Dagster](https://github.com/jlowin/croncierge/tree/main/feeds#run-your-feed-in-dagster), install `croncierge[dagster]` on Python 3.11–3.14 and use `feed_sensor(my_feed)` in your definitions.
-
-See [the project](https://github.com/jlowin/croncierge) for scheduling rules, authentication, and webhook setup. For managed scheduling, see the [Croncierge.ai manual](https://croncierge.ai/manual).
+To connect a new source, implement [`Feed` or `MCPFeed`](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx). See [the project](https://github.com/jlowin/croncierge) for scheduling rules, authentication, and webhook setup. For managed scheduling, see the [Croncierge.ai manual](https://croncierge.ai/manual).

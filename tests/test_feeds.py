@@ -1,4 +1,4 @@
-"""Exercise feed polling and cursor recovery with real MCP clients."""
+"""Exercise independent feed reads and cursor recovery with real MCP clients."""
 
 import asyncio
 from contextlib import AsyncExitStack, aclosing
@@ -48,6 +48,34 @@ async def next_push(client, event, arguments, stack, tasks):
             raise AssertionError("Push stream completed without becoming ready")
         await asyncio.sleep(0.01)
     return incoming, subscription.cursor
+
+
+async def test_feed_read_checks_once_per_call_without_server():
+    message = Message(topic="reviews", message="Ready")
+    cursors = []
+
+    @feed("reviews", every=60)
+    async def reviews(cursor: str | None) -> Batch:
+        cursors.append(cursor)
+        return Batch(cursor="next", events={"review-1": message})
+
+    batch = await reviews.read(None)
+    assert batch is not None
+    assert batch.cursor == "next"
+    assert batch.events == {"review-1": message}
+    assert cursors == [None]
+
+    assert await reviews.read(batch.cursor) is None
+    assert cursors == [None, "next"]
+
+
+async def test_feed_read_rejects_empty_new_cursor():
+    @feed("reviews", every=60)
+    async def reviews(cursor: str | None) -> Batch:
+        return Batch(cursor="")
+
+    with pytest.raises(ValueError, match="nonempty string cursor"):
+        await reviews.read("previous")
 
 
 async def test_one_poller_fans_out_to_two_clients_with_direct_messages(tmp_path):

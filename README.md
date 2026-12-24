@@ -90,16 +90,6 @@ Croncierge records the versions already on PyPI, then checks for new releases ev
 
 [Browse the feeds](feeds/) to write a watcher with `Feed` or forward events from another server with `MCPFeed`.
 
-### Try it with Dagster
-
-Is this project running the latest FastMCP release? From a Croncierge checkout, run the check in [Dagster](https://dagster.io/) and watch a separate MCP client receive the answer.
-
-```bash
-uv run --locked croncierge dev dagster
-```
-
-Click **Materialize** in Dagster. Compare the `event_id` under **Metadata** with the `eventId` in your terminal. You can then [turn on the release watcher](docs/dagster.mdx) to get a separate Dagster run for each new version. Everything runs locally with Python 3.11–3.14. No account required.
-
 ## MCP Events
 
 An MCP tool call returns a receipt to the caller. The [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) lets the server reach clients independently of that call.

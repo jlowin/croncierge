@@ -8,6 +8,7 @@ import os
 import secrets
 import signal
 import socket
+import sys
 import tempfile
 import webbrowser
 from collections import deque
@@ -31,11 +32,11 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from examples.local import LOCAL, broker, process
 from examples.worker import Conflict, Worker, connected
 
 logger = logging.getLogger(__name__)
 EXAMPLES = Path(__file__).resolve().parent / "examples"
+LOCAL = "127.0.0.1"
 
 
 def loopback(value: str) -> str:
@@ -51,6 +52,54 @@ def loopback(value: str) -> str:
             "Use a loopback HTTP endpoint such as http://127.0.0.1:8765/mcp"
         )
     return value
+
+
+@asynccontextmanager
+async def process(args: list[str], *, token: str | None = None):
+    """Launch a real MCP process, then prove that tools/list works on its port."""
+    with socket.socket() as sock:
+        sock.bind((LOCAL, 0))
+        port = sock.getsockname()[1]
+    url = f"http://{LOCAL}:{port}/mcp"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CRONCIERGE_")}
+    if token:
+        env["INBOX_TOKEN"] = token
+    with tempfile.TemporaryFile() as logs:
+        child = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *args,
+            str(port),
+            env=env,
+            stdout=logs,
+            stderr=logs,
+            # The viewer cancels its schedules before terminating its servers.
+            start_new_session=True,
+        )
+        try:
+            async with asyncio.timeout(35):
+                while child.returncode is None:
+                    try:
+                        _, writer = await asyncio.open_connection(LOCAL, port)
+                    except OSError:
+                        await asyncio.sleep(0.05)
+                        continue
+                    writer.close()
+                    await writer.wait_closed()
+                    break
+                else:
+                    logs.seek(0)
+                    raise RuntimeError(logs.read().decode(errors="replace")[-1500:])
+                async with Client(url, auth=token) as client:
+                    tools = [t.name for t in await client.list_tools()]
+            yield {"url": url, "pid": child.pid, "tools": tools}
+        finally:
+            if child.returncode is None:
+                child.terminate()
+                try:
+                    await asyncio.wait_for(child.wait(), timeout=5)
+                except TimeoutError:
+                    child.kill()
+                    await child.wait()
 
 
 class Desk:
@@ -308,7 +357,15 @@ async def main():
             else:
                 os.environ.pop("CRONCIERGE_TOKEN", None)
                 scheduler = await stack.enter_async_context(
-                    broker(Path(tmp) / "agenda.db")
+                    process(
+                        [
+                            "-m",
+                            "croncierge.cli",
+                            "--db",
+                            str(Path(tmp) / "agenda.db"),
+                            "--port",
+                        ]
+                    )
                 )
             token = secrets.token_urlsafe()
             inbox = await stack.enter_async_context(

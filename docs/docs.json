@@ -27,8 +27,7 @@
         "pages": [
           "schedules",
           "subscriptions",
-          "feeds",
-          "dagster"
+          "feeds"
         ]
       },
       {

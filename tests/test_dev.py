@@ -52,66 +52,15 @@ def test_missing_node_explains_prerequisite(monkeypatch, capsys):
     assert "Node.js" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("target", ["docs", "dagster"])
-def test_installed_wheel_points_to_checkout(tmp_path, monkeypatch, capsys, target):
+def test_installed_wheel_points_to_checkout(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         cli, "__file__", str(tmp_path / "site-packages/croncierge/cli.py")
     )
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as exc:
-        invoke(monkeypatch, target)
+        invoke(monkeypatch, "docs")
     assert exc.value.code == 2
-    assert f"uv run croncierge dev {target}" in capsys.readouterr().err
-
-
-def test_missing_uv_explains_dagster_prerequisite(monkeypatch, capsys):
-    monkeypatch.setattr(cli.shutil, "which", lambda _: None)
-    with pytest.raises(SystemExit) as exc:
-        invoke(monkeypatch, "dagster")
-    assert exc.value.code == 2
-    assert "Install uv to run the Dagster preview" in capsys.readouterr().err
-
-
-def test_dagster_preview_requires_supported_python(monkeypatch, capsys):
-    monkeypatch.setattr(cli.shutil, "which", lambda cmd: f"/bin/{cmd}")
-    monkeypatch.setattr(sys, "version_info", (3, 15))
-    with pytest.raises(SystemExit) as exc:
-        invoke(monkeypatch, "dagster")
-    assert exc.value.code == 2
-    assert "Use Python 3.11–3.14 for the Dagster preview" in capsys.readouterr().err
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process replacement")
-def test_dagster_preview_passes_flags_to_an_isolated_uv_run(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli.shutil, "which", lambda cmd: f"/bin/{cmd}")
-
-    def launch(executable, command):
-        assert Path.cwd() == ROOT
-        assert executable == "/bin/uv"
-        assert command == [
-            "/bin/uv",
-            "run",
-            "--locked",
-            "--isolated",
-            "--no-dev",
-            "--extra",
-            "dagster",
-            "--with",
-            f"dagster-dg-cli=={cli.DAGSTER}",
-            "--with",
-            f"dagster-webserver=={cli.DAGSTER}",
-            "python",
-            "-m",
-            "examples.dagster_preview",
-            "--no-open",
-        ]
-        raise SystemExit(0)
-
-    monkeypatch.setattr(cli.os, "execv", launch)
-    with pytest.raises(SystemExit) as exc:
-        invoke(monkeypatch, "dagster", "--no-open")
-    assert exc.value.code == 0
+    assert "uv run croncierge dev docs" in capsys.readouterr().err
 
 
 def test_developer_command_propagates_failure(tmp_path):
