@@ -1,0 +1,106 @@
+---
+title: "Send a Dagster result to an agent"
+sidebarTitle: "Dagster"
+description: "Compare FastMCP versions in Dagster, then follow the result to a live MCP subscriber."
+---
+
+Is the FastMCP version installed in this project up to date? You can get an answer now and ask for another message when a new version ships.
+
+## Run a report
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11–3.14, run these commands in a terminal.
+
+```bash
+git clone https://github.com/jlowin/croncierge.git
+cd croncierge
+uv run --locked croncierge dev dagster
+```
+
+The command starts a private Croncierge server and an MCP client on your machine. Once the client is listening, your browser opens Dagster. You can choose **Skip** if you see a community invitation. No account is required.
+
+Dagster calls a result you can produce again an **asset**. Here the asset is a report called `fastmcp_release_report`.
+
+1. Click **Materialize** to run the report. The Dagster worker compares its installed FastMCP version with the latest stable release on [PyPI](https://pypi.org/project/fastmcp/) and calls the [`publish` tool](/reference/tools#publish).
+2. Watch your terminal for a `message.published` event on `fastmcp-report`. A separate MCP client prints the event it received over push.
+3. When the run finishes, find `event_id` under **Overview → Metadata**. Compare it with `eventId` in your terminal.
+
+Here’s one run. Dagster recorded the receipt that Croncierge returned to the worker.
+
+<Frame>
+  <img src="/images/dagster-receipt.png" alt="Dagster metadata shows installed and latest versions of 4.2.11 and an event ID ending in 2443." />
+</Frame>
+
+The subscriber received this event. The matching IDs show that the client received that particular publication. A receipt alone only tells the worker that Croncierge accepted its message.
+
+```json Terminal
+{
+  "eventId": "ae61300d20df46c4bf17639ad37f2443",
+  "name": "message.published",
+  "timestamp": "2026-12-24T02:25:33.440977+00:00",
+  "data": {
+    "topic": "fastmcp-report",
+    "message": "FastMCP 4.2.11 is installed. The latest stable release is 4.2.11.",
+    "context": {
+      "installed": "4.2.11",
+      "latest": "4.2.11",
+      "url": "https://pypi.org/project/fastmcp/4.2.11/",
+      "run_id": "ffa723e5-b33b-44e5-ad5c-94e8d050e8d6"
+    }
+  }
+}
+```
+
+## Follow new releases
+
+Open **Automation → check_pypi** in Dagster. Turn on the switch beside **Preview tick result**. This enables a **sensor**, a function that periodically checks for changes and decides whether to start a run.
+
+The first check records the versions already on PyPI. Dagster shows **Skipped** because there’s nothing new to announce. Open the check to see the saved baseline message. The sensor checks again about every five minutes. If it finds two new stable versions, you’ll see two runs. You can inspect or retry either one.
+
+The terminal already listens on both topics. The report uses `fastmcp-report` each time you click **Materialize**. Only the sensor sends new versions to `fastmcp-releases`. Running a report leaves the sensor’s place in the release history unchanged.
+
+Press **Ctrl+C** to stop the preview and discard its temporary database, cursor, and run history. To print the local URL without opening a browser, add `--no-open` to the command.
+
+## Run your own feed
+
+Install the optional integration in your Dagster project.
+
+```bash
+uv add 'croncierge[dagster]'
+```
+
+Call `feed_sensor(my_feed)` to run a [polling feed](/feeds#write-a-feed) that returns `Message` objects. Dagster takes the interval from the feed and saves its cursor between checks.
+
+For a typed feed, choose what to send with `transform`. For example, this version of the [release watcher](https://github.com/jlowin/croncierge/blob/main/feeds/fastmcp_releases/dagster_feed.py) skips patch releases.
+
+```python definitions.py
+import dagster as dg
+from pydantic import BaseModel
+
+from croncierge import Message
+from croncierge.dagster import feed_sensor
+from croncierge.releases import Release, fastmcp_releases
+
+
+def notice(item: BaseModel) -> Message | None:
+    release = Release.model_validate(item)
+    if release.kind == "patch":
+        return None
+    return Message(
+        topic="fastmcp-releases",
+        message=f"FastMCP {release.version} is available.",
+        context={"version": release.version, "url": release.url},
+    )
+
+
+defs = dg.Definitions(sensors=[feed_sensor(fastmcp_releases, transform=notice)])
+```
+
+Each selected item gets a stable Dagster run key. The cursor records how far the sensor has read, including versions it skipped. If you retry a run after publication, subscribers can receive a second message. An agent that should act only once per version can check `data.context.version` before acting.
+
+## Keep it running
+
+The preview uses a [Dagster project in the repository](https://github.com/jlowin/croncierge/tree/main/feeds/fastmcp_releases#open-the-project). Follow the [persistent setup](https://github.com/jlowin/croncierge/tree/main/feeds/fastmcp_releases#keep-the-watcher-running) to run that project with saved history and your own Croncierge server. Ask an [MCP Events client](/subscriptions) to listen.
+
+> Subscribe to `message.published` on the `fastmcp-releases` topic. When a release arrives, compare it with the FastMCP version in my lockfile and show me the release link.
+
+Only the publisher needs Dagster. To run it on [Dagster+](https://dagster.io/docs/deployment/dagster-plus/deploying-code/adding-project-to-dagster-plus), the worker needs access to PyPI and a [protected Croncierge server](/hosting#protect-access). Set `CRONCIERGE_FEED_URL` to its HTTPS MCP endpoint and store `CRONCIERGE_FEED_TOKEN` as a worker secret. Keep credentials out of run configuration and messages.

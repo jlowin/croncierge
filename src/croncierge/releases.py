@@ -12,12 +12,14 @@ from packaging.utils import (
     parse_sdist_filename,
     parse_wheel_filename,
 )
+from packaging.version import Version
 from pydantic import AwareDatetime, BaseModel, Field
 
 from .feeds import Batch, Feed
 
 RELEASE_EVENT = "fastmcp.released"
 INDEX = "https://pypi.org/simple/fastmcp/"
+ACCEPT = "application/vnd.pypi.simple.v1+json"
 
 
 class Release(BaseModel):
@@ -78,6 +80,18 @@ class _Index(BaseModel):
     meta: _Meta
     files: list[_File] = Field(min_length=1)
 
+    def available(self) -> dict[str, datetime]:
+        """One entry per stable version, dated by its earliest eligible file."""
+        versions: dict[str, datetime] = {}
+        for artifact in self.files:
+            if version := artifact.version():
+                versions[version] = min(
+                    versions.get(version, artifact.uploaded), artifact.uploaded
+                )
+        if not versions:
+            raise ValueError("The FastMCP index contained no usable releases.")
+        return versions
+
 
 def _release(version: str, published_at: datetime) -> Release:
     _, minor, patch = version.split(".")
@@ -92,7 +106,7 @@ def _release(version: str, published_at: datetime) -> Release:
 async def poll_releases(cursor: str | None, client: httpx2.AsyncClient) -> Batch | None:
     """Use the project serial for freshness and version identity for deduplication."""
     previous = _Cursor.model_validate_json(cursor) if cursor is not None else None
-    headers = {"Accept": "application/vnd.pypi.simple.v1+json"}
+    headers = {"Accept": ACCEPT}
     if previous and previous.etag:
         headers["If-None-Match"] = previous.etag
     response = await client.get(INDEX, headers=headers)
@@ -103,17 +117,8 @@ async def poll_releases(cursor: str | None, client: httpx2.AsyncClient) -> Batch
     if previous and index.meta.serial <= previous.serial:
         return None
 
-    # A release can have several artifacts. A maintenance version on an older
-    # branch is still new, even when its version sorts below the current one.
-    available: dict[str, datetime] = {}
-    for artifact in index.files:
-        if version := artifact.version():
-            available[version] = min(
-                available.get(version, artifact.uploaded), artifact.uploaded
-            )
-    if not available:
-        raise ValueError("The FastMCP index contained no usable releases.")
-
+    # A maintenance release can be new even when it sorts below the latest.
+    available = index.available()
     seen = previous.seen if previous else set(available)
     next_cursor = _Cursor(
         serial=index.meta.serial,
@@ -132,6 +137,16 @@ async def poll_releases(cursor: str | None, client: httpx2.AsyncClient) -> Batch
 
 def _client() -> httpx2.AsyncClient:
     return httpx2.AsyncClient(timeout=15, follow_redirects=False, trust_env=False)
+
+
+async def latest_release() -> Release:
+    """Read the highest stable version without reading or moving any feed cursor."""
+    async with _client() as client:
+        response = await client.get(INDEX, headers={"Accept": ACCEPT})
+    response.raise_for_status()
+    versions = _Index.model_validate_json(response.content).available()
+    version = max(versions, key=Version)
+    return _release(version, versions[version])
 
 
 class FastMCPReleases(Feed):

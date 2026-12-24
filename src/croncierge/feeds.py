@@ -83,15 +83,11 @@ class Feed(_Source):
             events.event(self.name)(self.model)
         super().install(events)
 
-    async def _run(self, events: EventsExtension, source: EventFeed) -> None:
-        while True:
-            batch = await self.poll(source.position)
-            if batch is not None and batch.cursor != source.position:
-                await self._emit(events, batch)
-                await source.save_position(batch.cursor)
-            await asyncio.sleep(self.every)
-
-    async def _emit(self, events: EventsExtension, batch: Batch) -> None:
+    async def read(self, cursor: str | None) -> Batch | None:
+        """Read one validated batch for the server or an external runner."""
+        batch = await self.poll(cursor)
+        if batch is None or batch.cursor == cursor:
+            return None
         if not isinstance(batch.cursor, str) or not batch.cursor:
             raise ValueError("Provide a nonempty string cursor for a new batch.")
         # Validate the whole batch before emitting even the first item. A feed
@@ -99,8 +95,16 @@ class Feed(_Source):
         for key, data in batch.events.items():
             if not isinstance(key, str) or not key or type(data) is not self.model:
                 raise ValueError(f"Invalid event in feed {self.name}.")
-        for key, data in batch.events.items():
-            await events.emit(data, event_id=f"{self.name}:{key}")
+        return batch
+
+    async def _run(self, events: EventsExtension, source: EventFeed) -> None:
+        while True:
+            batch = await self.read(source.position)
+            if batch is not None:
+                for key, data in batch.events.items():
+                    await events.emit(data, event_id=f"{self.name}:{key}")
+                await source.save_position(batch.cursor)
+            await asyncio.sleep(self.every)
 
 
 @dataclass(frozen=True)

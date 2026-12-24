@@ -15,6 +15,7 @@ from .server import create_server
 from .webhooks import AllowedWebhooks, encrypted_store
 
 MINT = "mint@4.3.204"
+DAGSTER = "1.13.35"
 
 
 def _dev(parser: argparse.ArgumentParser, target: str, flags: list[str]) -> None:
@@ -40,16 +41,42 @@ def _dev(parser: argparse.ArgumentParser, target: str, flags: list[str]) -> None
         if not npx:
             parser.error("Install Node.js 22.20 or newer with npm to preview the docs.")
         command = [npx, "--yes", MINT, "dev", "--no-telemetry", *flags]
+    elif target == "dagster":
+        directory = root
+        uv = shutil.which("uv")
+        if not uv:
+            parser.error("Install uv to run the Dagster preview.")
+        if sys.version_info >= (3, 15):
+            parser.error("Use Python 3.11–3.14 for the Dagster preview.")
+        if not (root / "examples/dagster_preview.py").is_file():
+            parser.error(f"Missing examples/dagster_preview.py in {root}.")
+        print("Preparing a local Dagster instance and an MCP listener…", flush=True)
+        command = [
+            uv,
+            "run",
+            "--locked",
+            "--isolated",
+            "--no-dev",
+            "--extra",
+            "dagster",
+            "--with",
+            f"dagster-dg-cli=={DAGSTER}",
+            "--with",
+            f"dagster-webserver=={DAGSTER}",
+            "python",
+            "-m",
+            "examples.dagster_preview",
+            *flags,
+        ]
     else:
         directory = root
         if not (root / "demo.py").is_file():
             parser.error(f"Missing demo.py in {root}.")
         command = [sys.executable, str(root / "demo.py"), *flags]
-        if os.name == "posix":
-            # A subprocess.run wrapper kills its child shortly after Ctrl+C.
-            # Give the demo ownership of the signal and time for MCP cleanup.
-            os.chdir(directory)
-            os.execv(sys.executable, command)
+    if target in {"demo", "dagster"} and os.name == "posix":
+        # Give the preview ownership of the signal and time for MCP cleanup.
+        os.chdir(directory)
+        os.execv(command[0], command)
     try:
         result = subprocess.run(command, cwd=directory, env=env, check=False)
     except KeyboardInterrupt:
@@ -69,14 +96,14 @@ def main() -> None:
     )
     dev = commands.add_parser(
         "dev",
-        help="Launch the developer documentation or interactive demo",
-        description="Preview the Mintlify docs or launch the live MCP demo from a checkout.",
+        help="Open the docs, callback viewer or a local Dagster project",
+        description="Try Croncierge from a source checkout.",
         epilog="Extra arguments go to the selected command. Use --no-open to print its URL.",
     )
     dev.add_argument(
         "target",
-        choices=("docs", "demo"),
-        help="docs opens Mintlify, demo opens the live viewer",
+        choices=("docs", "demo", "dagster"),
+        help="docs opens Mintlify, demo opens the callback viewer, dagster opens a live release report",
     )
     dev.add_argument("flags", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     parser.add_argument(

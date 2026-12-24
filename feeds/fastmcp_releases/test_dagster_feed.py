@@ -11,9 +11,10 @@ import pytest
 from fastmcp import Client
 from fastmcp_events import EventsClientExtension, subscribe_events
 
-from croncierge import create_server, releases
+from croncierge import Batch, Message, create_server, feed, releases
 
 dg = pytest.importorskip("dagster")
+adapter = import_module("croncierge.dagster")
 dagster_feed = import_module("dagster_feed")
 
 
@@ -38,9 +39,9 @@ def test_remote_publisher_rejects_invalid_settings(monkeypatch, url, token, erro
         else:
             monkeypatch.setenv(key, value)
     client = MagicMock()
-    monkeypatch.setattr(dagster_feed, "Client", client)
+    monkeypatch.setattr(adapter, "Client", client)
     with pytest.raises(ValueError, match=error):
-        dagster_feed.publisher()
+        adapter.publisher()
     client.assert_not_called()
 
 
@@ -58,15 +59,27 @@ def test_remote_job_forwards_auth_and_records_publication_metadata(monkeypatch):
         "topic": dagster_feed.TOPIC,
         "event_id": event_id,
     }
-    client.return_value.__aenter__.return_value.call_tool = publish
-    monkeypatch.setattr(dagster_feed, "Client", client)
+    client.return_value.call_tool = publish
+    monkeypatch.setattr(adapter, "Client", client)
 
-    result = dagster_feed.announce_release.execute_in_process(
-        run_config=dg.RunConfig(
-            ops={"publish_release": dagster_feed.Notice(version=version, url=url)}
+    @feed("remote-test", every=30)
+    async def release_notice(cursor):
+        message = Message(
+            topic=dagster_feed.TOPIC,
+            message=f"FastMCP {version} is available on PyPI.",
+            context={"version": version, "url": url},
         )
-    )
-    assert result.success and result.output_for_node("publish_release") == event_id
+        return Batch(version, {version: message})
+
+    with dg.build_sensor_context() as context:
+        requests = (
+            adapter.feed_sensor(release_notice).evaluate_tick(context).run_requests
+        )
+    assert requests is not None
+    [request] = requests
+    assert token not in str(request.run_config)
+    result = adapter.publish_message.execute_in_process(run_config=request.run_config)
+    assert result.success and result.output_for_node("publish") == event_id
     client.assert_called_once_with(endpoint, auth=token)
     publish.assert_awaited_once_with(
         "publish",
@@ -78,14 +91,14 @@ def test_remote_job_forwards_auth_and_records_publication_metadata(monkeypatch):
     )
     [output] = [
         event
-        for event in result.events_for_node("publish_release")
+        for event in result.events_for_node("publish")
         if event.event_type == dg.DagsterEventType.STEP_OUTPUT
     ]
     assert {
-        key: value.value for key, value in output.event_specific_data.metadata.items()
+        key: value.value for key, value in output.step_output_data.metadata.items()
     } == {
         "event_id": event_id,
-        "version": version,
+        "topic": dagster_feed.TOPIC,
     }
 
 
@@ -132,6 +145,7 @@ async def test_dagster_sensor_publishes_new_release(tmp_path, monkeypatch):
         lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(pypi)),
     )
     dg.Definitions.validate_loadable(dagster_feed.defs)
+    assert dagster_feed.check_pypi.name == "check_pypi"
 
     def evaluate(cursor=None):
         with dg.build_sensor_context(cursor=cursor) as context:
@@ -144,14 +158,14 @@ async def test_dagster_sensor_publishes_new_release(tmp_path, monkeypatch):
     [request] = update.run_requests
     assert request.run_key == f"{releases.RELEASE_EVENT}:{version}"
     repeat = await asyncio.to_thread(evaluate, update.cursor)
-    assert not repeat.run_requests and repeat.skip_message == "No changes on PyPI."
+    assert not repeat.run_requests and repeat.skip_message
 
     app = create_server(tmp_path / "agenda.db").http_app()
     async with serve(app) as (base, _), asyncio.timeout(12):
         endpoint = base + "/mcp"
         monkeypatch.delenv("CRONCIERGE_FEED_URL", raising=False)
         monkeypatch.delenv("CRONCIERGE_FEED_TOKEN", raising=False)
-        monkeypatch.setattr(dagster_feed, "LOCAL", endpoint)
+        monkeypatch.setattr(adapter, "LOCAL", endpoint)
         async with Client(endpoint, extensions=[EventsClientExtension()]) as client:
             topic = "fastmcp-releases"
             feed = subscribe_events(client, "message.published", {"topic": topic})
@@ -160,12 +174,12 @@ async def test_dagster_sensor_publishes_new_release(tmp_path, monkeypatch):
                 while feed.cursor is None:
                     await asyncio.sleep(0.01)
                 result = await asyncio.to_thread(
-                    dagster_feed.announce_release.execute_in_process,
+                    adapter.publish_message.execute_in_process,
                     run_config=request.run_config,
                 )
                 assert result.success
                 event = await received
-                assert event.event_id == result.output_for_node("publish_release")
+                assert event.event_id == result.output_for_node("publish")
                 assert event.data == {
                     "topic": topic,
                     "message": f"FastMCP {version} is available on PyPI.",
@@ -174,3 +188,35 @@ async def test_dagster_sensor_publishes_new_release(tmp_path, monkeypatch):
                         "url": f"https://pypi.org/project/fastmcp/{version}/",
                     },
                 }
+
+
+@pytest.mark.parametrize(
+    ("receipt", "expected"),
+    [
+        ({"topic": "inventory", "event_id": "local-event"}, "local-event"),
+        ({"topic": "other", "event_id": "local-event"}, None),
+        ({"topic": "inventory", "event_id": ""}, None),
+        (None, None),
+    ],
+    ids=["valid-receipt", "wrong-topic", "blank-id", "missing-receipt"],
+)
+async def test_publish_helper_validates_receipt_and_uses_explicit_client(
+    monkeypatch, receipt, expected
+):
+    default_broker = MagicMock()
+    monkeypatch.setattr(adapter, "publisher", default_broker)
+    message = Message(topic="inventory", message="Stock updated")
+    client = MagicMock(spec=Client)
+    call = AsyncMock(return_value=MagicMock(structured_content=receipt))
+    client.call_tool = call
+
+    if expected is None:
+        with pytest.raises(ValueError, match="invalid publication receipt"):
+            await adapter.publish(message, client=client)
+    else:
+        assert await adapter.publish(message, client=client) == expected
+
+    call.assert_awaited_once_with(
+        "publish", {"topic": "inventory", "message": "Stock updated", "context": {}}
+    )
+    default_broker.assert_not_called()

@@ -88,7 +88,17 @@ Start the server with `uvx croncierge --feed fastmcp` and ask your agent to list
 
 Croncierge records the versions already on PyPI, then checks for new releases every five minutes. One check serves every subscriber.
 
-[Browse the feeds](feeds/) to see how to write a watcher with `Feed`, forward events from another server with `MCPFeed`, or [run the release watcher in Dagster](feeds/fastmcp_releases/#run-it-in-dagster).
+[Browse the feeds](feeds/) to write a watcher with `Feed` or forward events from another server with `MCPFeed`.
+
+### Try it with Dagster
+
+Is this project running the latest FastMCP release? From a Croncierge checkout, run the check in [Dagster](https://dagster.io/) and watch a separate MCP client receive the answer.
+
+```bash
+uv run --locked croncierge dev dagster
+```
+
+Click **Materialize** in Dagster. Compare the `event_id` under **Metadata** with the `eventId` in your terminal. You can then [turn on the release watcher](docs/dagster.mdx) to get a separate Dagster run for each new version. Everything runs locally with Python 3.11–3.14. No account required.
 
 ## MCP Events
 

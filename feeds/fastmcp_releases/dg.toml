@@ -1,0 +1,6 @@
+directory_type = "project"
+
+[project]
+root_module = "dagster_feed"
+defs_module = "dagster_feed"
+code_location_target_module = "dagster_feed"

@@ -25,6 +25,16 @@ uv run --locked croncierge dev docs
 
 Both `dev docs` and `dev demo` accept `--no-open` to print the local URL without opening a browser.
 
+## Test the Dagster integration
+
+The [feed adapter](src/croncierge/dagster.py) ships with Croncierge. Only publishers using it need Dagster. On Python 3.11–3.14, run its tests in an isolated environment.
+
+```bash
+uv run --locked --isolated --extra dagster python -m pytest -q feeds/fastmcp_releases
+```
+
+The tests use a local broker and a controlled PyPI index. Run `uv run --locked croncierge dev dagster` to try the [Dagster walkthrough](docs/dagster.mdx) against the public index. Add `--no-open` to print the asset URL without opening a browser.
+
 ## Release to PyPI
 
 Run [Publish to PyPI](https://github.com/jlowin/croncierge/actions/workflows/publish.yml) manually to check the package without publishing it. The workflow builds the wheel from the source distribution, checks both packages, and runs the installed MCP server over stdio outside the checkout.
