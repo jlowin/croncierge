@@ -16,6 +16,7 @@ from fastmcp_events import (
     subscribe_events,
 )
 from pydantic import BaseModel
+from support import next_push
 
 from croncierge import (
     FEED_EVENT,
@@ -51,17 +52,6 @@ class Upstream:
 
 def client(server):
     return Client(server, extensions=[EventsClientExtension()])
-
-
-async def next_push(client, event, arguments, stack, tasks):
-    subscription = subscribe_events(client, event, arguments, delivery="push")
-    stream = await stack.enter_async_context(aclosing(aiter(subscription)))
-    incoming = tasks.create_task(anext(stream))
-    while subscription.cursor is None:
-        if incoming.done():
-            raise AssertionError("Push stream completed without becoming ready")
-        await asyncio.sleep(0.01)
-    return incoming, subscription.cursor
 
 
 async def test_feed_read_checks_once_per_call_without_server():

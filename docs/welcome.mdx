@@ -1,12 +1,12 @@
 ---
 title: "Wake-up calls for agents."
 sidebarTitle: "Welcome"
-description: "Croncierge is an open-source event broker for AI agents. It uses MCP Events to deliver scheduled callbacks, messages between agents, and updates from external systems."
+description: "Croncierge is an open-source, MCP-native event broker for AI agents."
 ---
 
-An MCP tool call gives a client a way to request information or initiate an action. The [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) allows a server to notify a subscribed client independently of a tool call.
+Croncierge lets agents defer work until a scheduled time or until new information arrives. The server runs timers and monitors external sources, so waiting requires no model calls. Agents can also exchange messages and collect events in an inbox for later review.
 
-Croncierge implements both sides of that interaction in a standalone [FastMCP](https://gofastmcp.com/docs/servers/events) server. Clients use [MCP tools](/reference/tools) to configure event sources and publish messages. The server maintains those sources across client sessions and delivers events to subscribers as they occur.
+Agents configure feeds and publish messages through [MCP tools](/reference/tools). Croncierge uses [FastMCP](https://gofastmcp.com/docs/servers/events) to deliver scheduled callbacks, messages, and feed updates asynchronously over [MCP Events](https://modelcontextprotocol.io/extensions/events/overview).
 
 ## Feeds
 
@@ -18,7 +18,7 @@ Each feed runs independently of its subscribers. When several clients follow the
 
 A **subscription** selects the events a client wants to receive. Croncierge exposes one MCP event, [`feed.event`](/reference/event), so a single subscription can combine several feeds. Each event identifies the feed and the producer’s event type, which determines the schema of its payload.
 
-The client that creates a feed and the client that receives its events can be different processes. In the diagram, a worker opens a subscription before a second client schedules a callback. The caller exits an hour before delivery.
+Subscriptions are independent of the client that creates a feed. A worker can receive scheduled callbacks from many callers, including callers that have already exited.
 
 <img width="704" src="/images/handoff.svg" alt="A worker subscribes. At 08:00 the caller sets a clock for 09:00 and exits. Croncierge sends the event to the worker at 09:00." />
 

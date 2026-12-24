@@ -6,7 +6,7 @@ import re
 import runpy
 import shlex
 import sys
-from contextlib import aclosing, suppress
+from contextlib import AsyncExitStack, aclosing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from textwrap import dedent
@@ -21,7 +21,7 @@ from fastmcp_events import (
     poll_events_mcp,
     subscribe_events,
 )
-from support import serve
+from support import next_push, serve
 
 from croncierge import (
     FEED_EVENT,
@@ -276,6 +276,48 @@ async def private_endpoint(tmp_path, monkeypatch):
     server = example(tmp_path, "hosting.mdx", "private_server.py")["server"]
     async with serve(server.http_app()) as (url, _):
         yield url + "/mcp"
+
+
+async def test_subscriptions_guide_request_and_reply(private_endpoint):
+    request, reply = arguments("subscriptions.mdx")
+
+    def client():
+        return Client(
+            private_endpoint, auth="docs-token", extensions=[EventsClientExtension()]
+        )
+
+    async with (
+        asyncio.timeout(10),
+        client() as caller,
+        client() as worker,
+        AsyncExitStack() as stack,
+        asyncio.TaskGroup() as tasks,
+    ):
+        await caller.call_tool("create_feed", {"name": "test-requests"})
+        await caller.call_tool("create_feed", {"name": "test-results", "inbox": True})
+        results, _ = await next_push(
+            caller, FEED_EVENT, {"feeds": ["test-results"]}, stack, tasks
+        )
+        requests, _ = await next_push(
+            worker, FEED_EVENT, {"feeds": ["test-requests"]}, stack, tasks
+        )
+        sent = await caller.call_tool(*request)
+        job = await requests
+        assert job.event_id == sent.structured_content["event_id"]
+        request_id = job.data["payload"]["context"]["request_id"]
+        inbox = await caller.call_tool("get_feed", {"name": "test-results"})
+        assert inbox.structured_content["retention"] is None
+        assert not results.done()
+
+        response = await worker.call_tool(*reply)
+        report = await results
+        assert report.event_id == response.structured_content["event_id"]
+        assert report.event_id != job.event_id
+        assert report.data["payload"]["context"]["request_id"] == request_id
+
+    async with client() as returning:
+        history = await returning.call_tool("list_events", {"feed": "test-results"})
+        assert history.structured_content["events"] == [response.structured_content]
 
 
 async def test_subscriptions_guide_push_worker(tmp_path, private_endpoint, capsys):

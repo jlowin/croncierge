@@ -3,7 +3,7 @@
   "theme": "almond",
   "version": 2,
   "name": "Croncierge",
-  "description": "Croncierge is an open-source event broker for AI agents. It uses MCP Events to deliver scheduled callbacks, messages between agents, and updates from external systems.",
+  "description": "Croncierge is an open-source, MCP-native event broker for AI agents.",
   "colors": {
     "primary": "#1F55D6",
     "light": "#8FB6FF",

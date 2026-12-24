@@ -78,25 +78,60 @@ The host controls which tools an agent can call and supplies its own credentials
 
 ## Receive a message
 
-Every matching subscriber receives a published message with the same `eventId`. A client that was offline at publication can retrieve the message through [`list_events`](/reference/tools#list_events) while the feed retains it. The [inbox guide](/inboxes) covers delivery and deletion when several clients share a feed.
+An agent can request work from another agent without keeping a tool call open. The [`publish` tool](/reference/tools#publish) returns a receipt as soon as Croncierge stores the request. The recipient can send the result later by publishing a second message.
+
+Requests can finish out of order. To match each result to its request, include the same `request_id` in the context of both messages. The clients choose this value. Croncierge assigns a distinct `eventId` to each message so a subscriber can recognize duplicate deliveries.
+
+### Request and reply over MCP
+
+This example uses separate topics for test requests and results so each client can subscribe only to incoming messages.
+
+- Create `test-requests` with [`create_feed`](/reference/tools#create_feed). The worker subscribes to `feed.event` with `{"feeds":["test-requests"]}`.
+- Create `test-results` with `inbox: true`. The caller subscribes to `feed.event` with `{"feeds":["test-results"]}`. A caller that disconnects can retrieve the report later with [`list_events`](/reference/tools#list_events).
+
+Once both subscriptions are active, publish the request.
+
+```json publish
+{
+  "feed": "test-requests",
+  "message": "Run the Croncierge timing tests.",
+  "context": {"request_id": "timing-smoke-01", "suite": "timing"}
+}
+```
+
+Map the suite name to a predefined command on the worker. For `timing`, run `uv run --locked pytest -q tests/test_timing.py` in a Croncierge checkout. Publish the result with the original request ID.
+
+```json publish
+{
+  "feed": "test-results",
+  "message": "All 35 timing tests passed.",
+  "context": {"request_id": "timing-smoke-01", "passed": 35, "failed": 0}
+}
+```
+
+The [protocol test](https://github.com/jlowin/croncierge/blob/main/tests/test_docs.py) sends these two payloads between FastMCP clients over HTTP. It checks that the request IDs match, each push event matches its receipt, and a new client can read the result from the inbox. It uses the sample result above so delivery can be tested independently of the timing suite. Run it from a Croncierge checkout.
+
+```bash
+uv run --locked pytest -q tests/test_docs.py::test_subscriptions_guide_request_and_reply
+```
 
 ## Publish from a service
 
-A CI job or another MCP client can publish to the same server. On a [fresh server](/hosting#start-a-server), create a topic and leave a listener running.
+A CI job can publish results directly to the same feed. To try the receiving end on a [fresh server](/hosting#start-a-server), create the inbox and leave a listener running.
 
 ```bash
-uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=reviews
-uvx croncierge listen reviews --once
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=test-results inbox=true
+uvx croncierge listen test-results --once
 ```
 
 Once the listener prints **Listening**, send a message from another terminal.
 
 ```bash
 uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp publish \
-  --input-json '{"feed":"reviews","message":"Ready for review","context":{"branch":"fix/repeated-hour"}}' --json
+  --input-json '{"feed":"test-results","message":"All 35 timing tests passed.","context":{"request_id":"timing-smoke-01","passed":35,"failed":0}}' --json
 ```
 
-This sends an MCP tool call. The publisher needs access to the broker. The receiving agent keeps its own credentials for any downstream tools.
+Compare `structured_content.event_id` in the publisher’s receipt with `eventId` in the listener’s output. Every matching subscriber receives the same event ID.
 
 ## Choose a delivery method
 

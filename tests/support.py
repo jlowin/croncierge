@@ -1,12 +1,25 @@
-"""Loopback HTTP and TLS servers for protocol tests."""
+"""Loopback servers and push subscriptions for protocol tests."""
 
 import asyncio
 import socket
 import ssl
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 
 import trustme
 import uvicorn
+from fastmcp_events import subscribe_events
+
+
+async def next_push(client, event, arguments, stack, tasks):
+    """Open a stream and wait until its initial cursor is ready before publishing."""
+    subscription = subscribe_events(client, event, arguments, delivery="push")
+    stream = await stack.enter_async_context(aclosing(aiter(subscription)))
+    incoming = tasks.create_task(anext(stream))
+    while subscription.cursor is None:
+        if incoming.done():
+            raise AssertionError("Push stream completed without becoming ready")
+        await asyncio.sleep(0.01)
+    return incoming, subscription.cursor
 
 
 @asynccontextmanager

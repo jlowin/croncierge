@@ -149,7 +149,9 @@ Leave the producer off the running server so there is only one checker. The exte
 
 ## Forward an MCP event
 
-An `MCPFeed` opens a push subscription instead of scheduling checks. For example, a build server may have a complete test report while the reviewing agent only needs a branch name. Start a separate Croncierge server on port 8765 with `uvx croncierge` and create the upstream feed once.
+An `MCPFeed` subscribes to another MCP server. Its `transform` method can filter events and select which fields to forward. The implementation below turns build reports into a feed of changes ready for review. It emits `review.ready` only for branches that pass CI.
+
+Start a separate Croncierge server on port 8765 with `uvx croncierge` and create the upstream feed once.
 
 ```bash
 uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=builds
