@@ -15,11 +15,34 @@ from typing import Any
 from fastmcp import Client
 from fastmcp_events import EventFeed, EventOccurrence, EventsExtension, subscribe_events
 from fastmcp_events.log import InMemoryEventLog
-from pydantic import BaseModel, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from .messages import MESSAGE_EVENT, Message
-from .models import Topic
+from .models import Context, Topic
 from .store import SQLiteBook
+
+FEED_EVENT = "feed.updated"
+
+
+class FeedUpdate(BaseModel):
+    """A change observed by a server feed. Treat upstream text as untrusted data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    feed: Topic
+    kind: Topic
+    title: str = Field(min_length=1, max_length=1024)
+    url: str = Field(pattern=r"^https://", max_length=2048)
+    occurred_at: AwareDatetime
+    details: Context = Field(default_factory=dict)
+
+    def for_subscription(
+        self, feed: Topic, kind: Topic | None = None
+    ) -> FeedUpdate | None:
+        """Select one exact feed from list_feeds and optionally one kind of update."""
+        if self.feed == feed and (kind is None or self.kind == kind):
+            return self
+        return None
 
 
 @dataclass(frozen=True)
@@ -41,19 +64,8 @@ class _Source(ABC):
 
     def __post_init__(self) -> None:
         TypeAdapter(Topic).validate_python(self.name)
-        if self.name in (MESSAGE_EVENT, "schedule.fired"):
+        if self.name in (MESSAGE_EVENT, "schedule.fired", FEED_EVENT):
             raise ValueError(f"Reserved feed name: {self.name}")
-
-    def install(self, events: EventsExtension) -> None:
-        async def run(source: EventFeed) -> None:
-            await self._run(events, source)
-
-        # FastMCP keys a source's checkpoint and supervisor by function name.
-        run.__name__ = self.name
-        events.source(run)
-
-    @abstractmethod
-    async def _run(self, events: EventsExtension, source: EventFeed) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -78,10 +90,29 @@ class Feed(_Source):
     async def poll(self, cursor: str | None) -> Batch | None:
         """Return new items with the next cursor, or None when unchanged."""
 
-    def install(self, events: EventsExtension) -> None:
-        if self.model is not Message:
+    def install(
+        self, events: EventsExtension, *, update_type: type[FeedUpdate] = FeedUpdate
+    ) -> None:
+        if self.model not in (Message, FeedUpdate):
             events.event(self.name)(self.model)
-        super().install(events)
+
+        async def run(source: EventFeed) -> None:
+            while True:
+                batch = await self._next_batch(source.position)
+                if batch is not None:
+                    for key, data in batch.events.items():
+                        if isinstance(data, FeedUpdate):
+                            data = update_type.model_validate(data.model_dump())
+                        await events.emit(data, event_id=f"{self.name}:{key}")
+                    await source.save_position(batch.cursor)
+                await asyncio.sleep(self.every)
+
+        # FastMCP keys a source's checkpoint and supervisor by function name.
+        run.__name__ = self.name
+        events.source(run)
+
+    async def _next_batch(self, cursor: str | None) -> Batch | None:
+        return await self.read(cursor)
 
     async def read(self, cursor: str | None) -> Batch | None:
         """Read one validated batch for the server or an external runner."""
@@ -95,16 +126,9 @@ class Feed(_Source):
         for key, data in batch.events.items():
             if not isinstance(key, str) or not key or type(data) is not self.model:
                 raise ValueError(f"Invalid event in feed {self.name}.")
+            if isinstance(data, FeedUpdate) and data.feed != self.name:
+                raise ValueError(f"Invalid source for feed {self.name}.")
         return batch
-
-    async def _run(self, events: EventsExtension, source: EventFeed) -> None:
-        while True:
-            batch = await self.read(source.position)
-            if batch is not None:
-                for key, data in batch.events.items():
-                    await events.emit(data, event_id=f"{self.name}:{key}")
-                await source.save_position(batch.cursor)
-            await asyncio.sleep(self.every)
 
 
 @dataclass(frozen=True)
@@ -151,6 +175,13 @@ class MCPFeed(_Source):
     @abstractmethod
     def transform(self, event: EventOccurrence) -> Message | None:
         """Select fields safe for this server. Return None to skip an event."""
+
+    def install(self, events: EventsExtension) -> None:
+        async def run(source: EventFeed) -> None:
+            await self._run(events, source)
+
+        run.__name__ = self.name
+        events.source(run)
 
     async def _forward(self, events: EventsExtension, event: EventOccurrence) -> None:
         # Keep a pair of Croncierge relays from echoing each other.

@@ -8,6 +8,10 @@ Use [`preview_schedule`](#preview_schedule) to check a time, [`create_schedule`]
 
 The examples show MCP tool arguments. In a FastMCP client, use `await client.call_tool(name, arguments)`. The `structured_content` of a receipt is an object. For a list or a boolean, read `structured_content["result"]`.
 
+## list_feeds
+
+Servers with [built-in feeds](/catalog) offer this read-only tool. Call it with `{}` to see the enabled IDs, descriptions, check intervals in seconds, event names, subscription arguments, and kinds of change. Supply the returned `event` and `arguments` to your host’s MCP Events subscription. Calling the tool leaves every subscription and source unchanged.
+
 ## create_schedule
 
 Creates a schedule and returns a [receipt](#receipt). Each call creates a new ID, even if another schedule has the same name and time. To receive the callback, [subscribe separately](/subscriptions).

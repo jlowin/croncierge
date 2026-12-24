@@ -22,7 +22,7 @@ While it is running, Croncierge keeps time even when nobody is connected. To act
 
 The agent preparing a change can [publish a message](/subscriptions#receive-a-message) as soon as it opens a pull request. Every agent subscribed to `message.published` on the chosen topic receives the same summary. The author only needs to know the topic.
 
-If you're waiting for a package to appear on PyPI, a [feed](/feeds) can watch for the change. The built-in FastMCP feed sends `fastmcp.released` when a new version becomes available.
+If you don't know when the release will ship, [subscribe to a feed](/catalog). Croncierge can watch PyPI for a new FastMCP version, GitHub for a uv release, or a service status page for the resolution of an incident.
 
 <Columns cols={2}>
   <Card title="Connect your agent" icon="play" href="/quickstart">

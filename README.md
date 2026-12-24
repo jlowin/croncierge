@@ -80,15 +80,21 @@ Then ask your coding agent in the repository.
 
 The reviewer gets the message immediately. [Other subscribers on that topic](docs/subscriptions.mdx#receive-a-message) can receive the same message. A CI job can also call [`publish`](docs/reference/tools.mdx#publish) directly.
 
-### Get a call when a package arrives
+### Follow a release or an incident
 
-Start the server with `uvx croncierge --feed fastmcp` and ask your agent to listen.
+Run `uvx croncierge feeds` to browse the [feed catalog](feeds/). Start the server with the sources you want to share.
+
+```bash
+uvx croncierge --feed fastmcp --feed github/astral-sh/uv --feed status/github
+```
+
+Ask your agent to call `list_feeds` and choose a subscription.
 
 > Subscribe to `fastmcp.released` with `level="minor"`. Tell me when a new major or minor version is available on PyPI and include the link.
 
-Croncierge records the versions already on PyPI, then checks for new releases every five minutes. One check serves every subscriber.
+> Subscribe to `feed.updated` with `feed="status/github"` and `kind="resolved"`. When GitHub closes an incident, send me its title and link.
 
-[Browse the feeds](feeds/) to write a watcher with `Feed` or forward events from another server with `MCPFeed`.
+The first check records what's already there. After that, one check per source serves every subscriber. The [feed guide](docs/catalog.mdx) covers GitHub, PyPI, service incidents, and earthquakes. You can also [write a feed](docs/feeds.mdx#write-a-feed) or [forward events from another MCP server](docs/feeds.mdx#forward-an-mcp-event).
 
 ## MCP Events
 
@@ -99,6 +105,7 @@ An MCP tool call returns a receipt to the caller. The [MCP Events extension](htt
 | `create_schedule` | `schedule.fired` at each deadline | One schedule, a topic, or all schedules |
 | `publish` | `message.published` immediately | One exact topic |
 | [FastMCP feed](docs/feeds.mdx) | `fastmcp.released` when PyPI lists a new version | `major`, `minor`, or `all` |
+| [Other built-in feeds](docs/catalog.mdx) | `feed.updated` when the source reports a change | One feed and an optional kind of change |
 
 **The caller and subscriber can be different agents.** Each receiving host [subscribes](docs/subscriptions.mdx) separately. An event can go unheard if nobody is listening.
 

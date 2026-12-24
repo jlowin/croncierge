@@ -2,11 +2,34 @@
 
 A feed watches a source once and shares the changes with every interested agent. The server operator chooses the source. Each agent can choose a different subscription.
 
-| Feed | Start the server | Subscribe to |
-| --- | --- | --- |
-| [FastMCP releases](fastmcp_releases/) | `uvx croncierge --feed fastmcp` | `fastmcp.released` with `level="major"`, `"minor"`, or `"all"` |
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, browse the catalog and start a server with two sources.
 
-The [FastMCP watcher](../src/croncierge/releases.py) ships in the Python package. If you already run scheduled jobs, a job can [check a feed once](../docs/feeds.mdx#run-a-single-check) and publish new items.
+```bash
+uvx croncierge feeds
+uvx croncierge --feed github/astral-sh/uv --feed status/github
+```
+
+Ask your agent to call `list_feeds` for the event names and subscription arguments. To follow uv releases, subscribe to `feed.updated` with `{"feed":"github/astral-sh/uv"}`. To hear only about incident resolutions, subscribe with `{"feed":"status/github","kind":"resolved"}`.
+
+## Built-in sources
+
+| Source | ID to pass to `--feed` | Interval |
+| --- | --- | --- |
+| [FastMCP releases](fastmcp_releases/) | `fastmcp` uses the dedicated `fastmcp.released` event | 5 min |
+| PyPI releases | `pypi/<package>` | 5 min |
+| GitHub releases | `github/<owner>/<repo>` | 20 min |
+| Service incidents | `status/<service>` | 2 min |
+| USGS earthquakes | `earthquakes/4.5` | 2 min |
+
+Use the exact names below. The [catalog](../src/croncierge/catalog.py) accepts only these sources. Each watcher starts quietly, then reports [new changes](../docs/catalog.mdx).
+
+**GitHub** · `anthropics/claude-code`, `astral-sh/uv`, `cli/cli`, `denoland/deno`, `docker/compose`, `hashicorp/terraform`, `kubernetes/kubernetes`, `microsoft/playwright`, `modelcontextprotocol/python-sdk`
+
+**Service incidents** · `atlassian`, `claude`, `cloudflare`, `discord`, `docker`, `figma`, `github`, `hashicorp`, `netlify`, `npm`, `openai`, `python`, `reddit`, `render`, `supabase`, `vercel`
+
+**PyPI** · `anthropic`, `boto3`, `dagster`, `dbt-core`, `dlt`, `duckdb`, `fastapi`, `google-genai`, `gradio`, `httpx`, `httpx2`, `langchain`, `langgraph`, `litellm`, `mcp`, `numpy`, `openai`, `openai-agents`, `pandas`, `polars`, `prefect`, `pyarrow`, `pydantic`, `pydantic-ai`, `pytest`, `rich`, `ruff`, `sqlalchemy`, `starlette`, `streamlit`, `tiktoken`, `transformers`, `ty`, `typer`, `uvicorn`
+
+If another service already runs your checks, call `get_feed("github/astral-sh/uv")` from the `croncierge` package and [read that source once per run](../docs/feeds.mdx#run-a-single-check). A separate worker can forward selected facts using the `publish` tool. That path sends `message.published`, so subscribers can tell it apart from a server-installed feed.
 
 ## Add a feed
 

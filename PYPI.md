@@ -28,8 +28,16 @@ The receiving agent needs calendar access. Croncierge keeps the schedule and sen
 
 Have a reviewer subscribe to `message.published` with `{"topic":"reviews"}`. An agent editing code can call `publish` on `reviews` with a summary and branch name as soon as the change is ready. All clients share the same server and can subscribe to any topic. Keep secrets out of payloads.
 
-## Follow a release feed
+## Follow a feed
 
-Start the server with `uvx croncierge --feed fastmcp`. Croncierge records existing versions on PyPI, then checks every five minutes. Ask your agent to subscribe to `fastmcp.released` with `level="minor"` for new major and minor versions. Use `"all"` to include patch releases.
+Run `uvx croncierge feeds` to browse the [catalog](https://github.com/jlowin/croncierge/tree/main/feeds). Select sources when you start the server.
+
+```sh
+uvx croncierge --feed fastmcp --feed github/astral-sh/uv --feed status/github
+```
+
+Ask your agent to call `list_feeds` for the event names and subscription arguments. To follow uv releases, subscribe to `feed.updated` with `{"feed":"github/astral-sh/uv"}`. For major and minor FastMCP versions, subscribe to `fastmcp.released` with `{"level":"minor"}`.
+
+The first successful check records the existing items. Subsequent checks send new items to subscribers.
 
 To connect a new source, implement [`Feed` or `MCPFeed`](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx). See [the project](https://github.com/jlowin/croncierge) for scheduling rules, authentication, and webhook setup. For managed scheduling, see the [Croncierge.ai manual](https://croncierge.ai/manual).

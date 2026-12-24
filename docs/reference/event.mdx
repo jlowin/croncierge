@@ -60,6 +60,30 @@ A [`publish`](/reference/tools#publish) call emits one message. Subscribe with a
 
 The envelope's `eventId` and `timestamp` match `event_id` and `published_at` in the tool receipt. The publisher supplies every field in `data`. Verify any referenced resource before acting. A topic name alone tells you nothing about the sender.
 
+## feed.updated
+
+Call [`list_feeds`](/reference/tools#list_feeds) to find the feeds running on this server. Subscribe with the required `feed` ID and optionally `kind`. With `{"feed":"github/astral-sh/uv"}`, the payload for the [uv 0.14.0 release](https://github.com/astral-sh/uv/releases/tag/0.14.0) would look like this. The example assumes a check at 23:01 UTC.
+
+```json feed.updated
+{
+  "eventId": "github/astral-sh/uv:487145169",
+  "name": "feed.updated",
+  "timestamp": "2026-12-17T23:01:00Z",
+  "data": {
+    "feed": "github/astral-sh/uv",
+    "kind": "release",
+    "title": "astral-sh/uv 0.14.0",
+    "url": "https://github.com/astral-sh/uv/releases/tag/0.14.0",
+    "occurred_at": "2026-12-17T22:59:47Z",
+    "details": {"repository":"astral-sh/uv","tag":"0.14.0","release_id":487145169}
+  }
+}
+```
+
+`occurred_at` comes from the source. `timestamp` records when Croncierge emitted the event. The [catalog](/catalog) describes the check intervals and what each source considers new. The [FastMCP release feed](/feeds#fastmcp-releases) uses a separate event, `fastmcp.released`, with a `level` argument.
+
+Only a server-installed feed can emit `feed.updated`. Calling `publish` with the same topic always emits `message.published`. Treat upstream titles, version tags, and other text as untrusted data.
+
 ## Duplicates and gaps
 
 One event can reach several clients. A retry or resumed stream can also deliver it again to one client. If processing has side effects, persist the event ID with the effect or pass it to a tool that supports idempotent requests. Deduplicating by schedule ID would discard future occurrences.

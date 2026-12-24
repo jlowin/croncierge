@@ -22,12 +22,21 @@ from fastmcp_events import (
     verify_webhook,
 )
 from mcp.shared.exceptions import MCPError
+from mcp_types import INVALID_PARAMS
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from support import serve
 
-from croncierge import AllowedWebhooks, create_server, releases
+from croncierge import (
+    FEED_EVENT,
+    AllowedWebhooks,
+    Batch,
+    FeedUpdate,
+    create_server,
+    feed,
+    releases,
+)
 from croncierge.cli import main
 from croncierge.releases import RELEASE_EVENT, fastmcp_releases, poll_releases
 from croncierge.webhooks import encrypted_store
@@ -267,10 +276,48 @@ async def test_publishing_to_release_named_topic_does_not_forge_release(
         assert not (await poll_events_mcp(client, RELEASE_EVENT, cursor=cursor)).events
 
 
-async def test_release_reaches_persisted_signed_webhook_after_restart(
-    tmp_path, live_index
+@pytest.mark.parametrize("event_name", [RELEASE_EVENT, FEED_EVENT])
+async def test_feed_reaches_persisted_signed_webhook_after_restart(
+    tmp_path, live_index, event_name
 ):
-    feed, ready, _, publish, _ = live_index
+    source, ready, _, publish, _ = live_index
+    arguments = None
+    expected_key = f"{RELEASE_EVENT}:4.2.11"
+    expected_fields = {"version": "4.2.11"}
+    if event_name == FEED_EVENT:
+        arguments = {"feed": "status/github", "kind": "resolved"}
+        expected_key = "status/github:incident:close"
+        expected_fields = {"feed": "status/github", "kind": "resolved"}
+        ready = asyncio.Event()
+        updated = asyncio.Event()
+
+        @feed("status/github", every=0.05, model=FeedUpdate)
+        async def status(cursor):
+            if cursor is None:
+                return Batch("baseline")
+            ready.set()
+            if cursor != "baseline" or not updated.is_set():
+                return None
+
+            def update(kind):
+                return FeedUpdate(
+                    feed="status/github",
+                    kind=kind,
+                    title="API Incident",
+                    url="https://www.githubstatus.com/incidents/incident",
+                    occurred_at=datetime(2026, 12, 20, tzinfo=UTC),
+                )
+
+            return Batch(
+                "next",
+                {
+                    "incident:open": update("investigating"),
+                    "incident:close": update("resolved"),
+                },
+            )
+
+        source = status
+
     secret = new_webhook_secret()
     key = Fernet.generate_key().decode()
     incoming = asyncio.Queue()
@@ -299,7 +346,7 @@ async def test_release_reaches_persisted_signed_webhook_after_restart(
                 interval=0.1,
             )
             return create_server(
-                tmp_path / "agenda.db", auth=auth, webhooks=hooks, feeds=[feed]
+                tmp_path / "agenda.db", auth=auth, webhooks=hooks, feeds=[source]
             ).http_app()
 
         async with (
@@ -307,20 +354,32 @@ async def test_release_reaches_persisted_signed_webhook_after_restart(
             events_client(base + "/mcp", auth="test") as host,
         ):
             await ready.wait()
+            target = origin + "/release"
+            if event_name == FEED_EVENT:
+                with pytest.raises(MCPError, match="Unknown or disabled feed") as error:
+                    await subscribe_webhook(
+                        host,
+                        FEED_EVENT,
+                        {"feed": "status/claude"},
+                        url=target,
+                        secret=secret,
+                        ttl_ms=300_000,
+                    )
+                assert error.value.error.code == INVALID_PARAMS
             lease = await subscribe_webhook(
-                host,
-                RELEASE_EVENT,
-                url=origin + "/release",
-                secret=secret,
-                ttl_ms=300_000,
+                host, event_name, arguments, url=target, secret=secret, ttl_ms=300_000
             )
 
-        publish("4.2.11")
+        if event_name == FEED_EVENT:
+            updated.set()
+        else:
+            publish("4.2.11")
         async with serve(app()):
             subscription_id, event = await incoming.get()
         assert subscription_id == lease.id
-        assert event["eventId"] == f"{RELEASE_EVENT}:4.2.11"
-        assert event["data"]["version"] == "4.2.11"
+        assert event["eventId"] == expected_key
+        assert {key: event["data"][key] for key in expected_fields} == expected_fields
+        assert incoming.empty()
 
 
 @pytest.mark.parametrize(

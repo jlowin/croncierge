@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from textwrap import dedent
 
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp_events import (
@@ -22,7 +23,17 @@ from fastmcp_events import (
 )
 from support import serve
 
-from croncierge import EVENT, AllowedWebhooks, Fired, Schedule, create_server
+from croncierge import (
+    EVENT,
+    FEED_EVENT,
+    AllowedWebhooks,
+    Fired,
+    Schedule,
+    available_feeds,
+    catalog,
+    create_server,
+    get_feed,
+)
 from croncierge.store import SQLiteBook
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,6 +138,61 @@ def test_documented_event_matches_the_documented_request():
     assert event.event_id == actual.event_id
     assert datetime.fromisoformat(event.timestamp) == schedule.next_at
     assert event.data == actual.model_dump(mode="json")
+
+
+def test_public_catalog_lists_exactly_the_builtin_ids():
+    readme = (ROOT / "feeds" / "README.md").read_text()
+    groups = {"GitHub": "github", "Service incidents": "status", "PyPI": "pypi"}
+    documented = [
+        identifier
+        for identifier in re.findall(r"^\| [^|]+\| `([^`<>]+)`", readme, re.MULTILINE)
+        if identifier in {"fastmcp", "earthquakes/4.5"}
+    ]
+    for title, family in groups.items():
+        [line] = [
+            part for part in readme.splitlines() if part.startswith(f"**{title}**")
+        ]
+        documented.extend(f"{family}/{name}" for name in re.findall(r"`([^`]+)`", line))
+    assert len(documented) == len(set(documented))
+    assert set(documented) == {info.id for info in available_feeds()}
+
+
+async def test_documented_catalog_event_matches_a_parsed_github_release(monkeypatch):
+    documented = EventOccurrence.model_validate(
+        dict(arguments("reference/event.mdx"))[FEED_EVENT]
+    )
+    source = get_feed("github/astral-sh/uv")
+    release = {
+        "id": 487145169,
+        "tag_name": "0.14.0",
+        "name": "0.14.0",
+        "draft": False,
+        "prerelease": False,
+        "published_at": "2026-12-17T22:59:47Z",
+    }
+    responses = iter(([], [release]))
+
+    def snapshot(request):
+        assert request.method == "GET"
+        assert (
+            str(request.url)
+            == "https://api.github.com/repos/astral-sh/uv/releases?per_page=15"
+        )
+        return httpx2.Response(200, json=next(responses))
+
+    monkeypatch.setattr(
+        catalog,
+        "_client",
+        lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(snapshot)),
+    )
+    baseline = await source.read(None)
+    assert baseline is not None and not baseline.events
+    changes = await source.read(baseline.cursor)
+    assert changes is not None
+    [(key, update)] = changes.events.items()
+    assert documented.name == FEED_EVENT
+    assert documented.event_id == f"{source.name}:{key}"
+    assert documented.data == update.model_dump(mode="json")
 
 
 @pytest.fixture

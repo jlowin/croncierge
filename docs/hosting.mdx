@@ -15,7 +15,7 @@ uvx croncierge
 
 Add `http://127.0.0.1:8765/mcp` as a Streamable HTTP server in your MCP host.
 
-To watch for new versions of FastMCP on PyPI, start the server with [`--feed fastmcp`](/feeds). The default server makes no feed requests.
+Run `uvx croncierge feeds` to [browse built-in feeds](/catalog). Pass `--feed` once per source when starting the server, for example `--feed fastmcp --feed status/github`. The default server makes no feed requests.
 
 If a host can see the tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
 

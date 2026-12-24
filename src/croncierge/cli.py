@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
-from .releases import fastmcp_releases
+from .catalog import available_feeds, get_feed
 from .server import create_server
 from .webhooks import AllowedWebhooks, encrypted_store
 
@@ -67,6 +67,7 @@ def main() -> None:
     commands = parser.add_subparsers(
         dest="command", title="commands", metavar="[command]"
     )
+    commands.add_parser("feeds", help="List built-in feeds without starting the server")
     dev = commands.add_parser(
         "dev",
         help="Launch the developer documentation or interactive demo",
@@ -97,9 +98,17 @@ def main() -> None:
         "--webhook-origin", action="append", help="Allow an exact HTTPS callback origin"
     )
     parser.add_argument(
-        "--feed", choices=["fastmcp"], help="Watch FastMCP releases on PyPI"
+        "--feed",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="Enable a built-in feed. Repeat to enable more. See 'croncierge feeds'.",
     )
     args = parser.parse_args()
+    if args.command == "feeds":
+        for info in available_feeds():
+            print(f"{info.id:<37} {info.every_seconds / 60:>2g}m  {info.description}")
+        return
     if args.command == "dev":
         _dev(dev, args.target, args.flags)
         return
@@ -137,7 +146,12 @@ def main() -> None:
         hooks = AllowedWebhooks(
             args.webhook_origin, store=encrypted_store(directory, key)
         )
-    feeds = [fastmcp_releases] if args.feed == "fastmcp" else []
+    if len(set(args.feed)) != len(args.feed):
+        parser.error("Pass each --feed ID only once.")
+    try:
+        feeds = [get_feed(name) for name in args.feed]
+    except ValueError as exc:
+        parser.error(f"argument --feed: invalid choice. {exc}")
     server = create_server(args.db, auth=auth, webhooks=hooks, feeds=feeds)
     with suppress(KeyboardInterrupt):
         if args.stdio:

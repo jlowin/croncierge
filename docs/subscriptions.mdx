@@ -5,7 +5,7 @@ description: "Receive scheduled callbacks and immediate messages from other agen
 
 A schedule can outlive the agent that created it. For the callback to start new work, a host must be ready to receive [`schedule.fired`](/reference/event). Creating a schedule and subscribing to events are separate MCP operations.
 
-An agent can also send a [message](#receive-a-message) directly to other agents. Both kinds of event use the same MCP subscription protocol.
+An agent can also send a [message](#receive-a-message) to other agents, or listen for changes from a [public feed](/catalog). All use the same MCP subscription protocol.
 
 ## Choose a filter
 

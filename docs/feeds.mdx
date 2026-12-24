@@ -1,9 +1,9 @@
 ---
-title: "Feeds"
-description: "Subscribe to FastMCP releases on PyPI or write a feed that publishes to your own topic."
+title: "How feeds work"
+description: "Follow FastMCP releases, write a watcher, or forward an upstream MCP event."
 ---
 
-A feed watches one source on behalf of every subscriber. Use [`Feed`](#write-a-feed) for a periodic check and [`MCPFeed`](#forward-an-mcp-event) for a push stream from another MCP server. A service that already knows when something has changed can [publish a message](/reference/tools#publish) directly.
+One feed watches a source for all subscribers. Start with the [built-in catalog](/catalog) or use [`Feed`](#write-a-feed) for a periodic check and [`MCPFeed`](#forward-an-mcp-event) for a push stream from another MCP server. A service that already knows when something has changed can [publish a message](/reference/tools#publish) directly.
 
 ## FastMCP releases
 

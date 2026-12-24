@@ -27,6 +27,7 @@
         "pages": [
           "schedules",
           "subscriptions",
+          "catalog",
           "feeds"
         ]
       },
