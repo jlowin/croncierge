@@ -11,6 +11,10 @@ on:
       - pyproject.toml
       - PYPI.md
       - src/**
+      - tests/support.py
+      - tests/test_stdio.py
+      - tests/test_catalog_server.py
+      - tests/test_catalog_sources.py
 
 permissions: {}
 
@@ -46,14 +50,17 @@ jobs:
         run: |
           uv build --no-sources
           uvx --isolated twine@7.0.0 check --strict dist/*
-      - name: Run the packaged MCP server outside the checkout
+      - name: Exercise the installed server and offline feeds outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
           wheel=("$GITHUB_WORKSPACE"/dist/croncierge-*.whl)
           uvx --isolated --from "${wheel[0]}" croncierge --help
+          uvx --isolated --from "${wheel[0]}" croncierge feeds
           uv run --isolated --no-project --with "${wheel[0]}" \
-            --with 'pytest>=9' --with 'pytest-asyncio>=1.2' \
-            pytest -q "$GITHUB_WORKSPACE/tests/test_stdio.py"
+            --with 'pytest>=9' --with 'pytest-asyncio>=1.2' --with 'trustme>=1.2' \
+            pytest -q "$GITHUB_WORKSPACE/tests/test_stdio.py" \
+              "$GITHUB_WORKSPACE/tests/test_catalog_server.py" \
+              "$GITHUB_WORKSPACE/tests/test_catalog_sources.py"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: distributions

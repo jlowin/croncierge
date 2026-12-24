@@ -121,4 +121,4 @@ An MCP tool call returns a receipt to the caller. The [MCP Events extension](htt
 
 One process keeps time and saves schedules in `~/.croncierge/schedules.db`. All clients share one agenda and can listen to any topic. Messages use a bounded in-memory buffer that clears on restart. [Protect access](docs/hosting.mdx#protect-access) before exposing the server beyond your machine. Keep secrets out of payloads and treat them as untrusted input.
 
-[Contributing](CONTRIBUTING.md) &nbsp; · &nbsp; [Apache License 2.0](LICENSE)
+[Contributing](CONTRIBUTING.md) &nbsp; · &nbsp; [Security](SECURITY.md) &nbsp; · &nbsp; [Apache License 2.0](LICENSE)

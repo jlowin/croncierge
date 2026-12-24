@@ -25,10 +25,26 @@ uv run --locked croncierge dev docs
 
 Both `dev docs` and `dev demo` accept `--no-open` to print the local URL without opening a browser.
 
-## Release to PyPI
+## Contribute a feed
 
-Run [Publish to PyPI](https://github.com/jlowin/croncierge/actions/workflows/publish.yml) manually to check the package without publishing it. The workflow builds the wheel from the source distribution, checks both packages, and runs the installed MCP server over stdio outside the checkout.
+Browse [the catalog](feeds/README.md). For a new public source, describe what counts as a change, what its upstream retains, and how often callers may check it. Keep upstream credentials and raw bodies out of event payloads. Use local fixtures to cover the first check, unchanged data, a new item, a retry and a restart. Check that the receiving client can distinguish the event from a topic message with the same name.
 
-To publish, merge the version in `pyproject.toml` and the updated `uv.lock` into `main`. Publish a stable GitHub release from that commit with the matching tag, for example `v0.1.0`. This makes the package public on PyPI, even if the repository is private. Tag pushes, drafts, and GitHub prereleases do not publish to PyPI.
+## Rehearse a release
 
-[Trusted Publishing](https://docs.pypi.org/trusted-publishers/) identifies `jlowin/croncierge`, workflow `publish.yml`, and environment `pypi`. Only the upload job gets an OIDC token. If any of those names change, update the publisher on PyPI before releasing.
+Run [Publish to PyPI](https://github.com/jlowin/croncierge/actions/workflows/publish.yml) manually on the intended commit to check the package without uploading to PyPI. The workflow builds the wheel from the source distribution, checks both packages, and tests the installed CLI, stdio, and feed catalog outside the checkout. Feed tests use local fixtures.
+
+## Publish to PyPI
+
+1. Verify [Trusted Publishing](https://docs.pypi.org/trusted-publishers/) for project `croncierge`, repository `jlowin/croncierge`, workflow `publish.yml`, and environment `pypi`. A pending publisher does **not** reserve a name. Check the project on PyPI before the first upload. Only the upload job has permission to request an OIDC token.
+2. Merge the version in `pyproject.toml` and updated `uv.lock` into `main`. Check the release commit’s tests and artifacts. Publishing a stable GitHub release with the matching tag, for example `v0.1.0`, starts the public PyPI upload workflow, even from a private repository. A tag push, draft, or GitHub prerelease does not upload the package.
+3. Check that **Upload to PyPI** succeeded. If the workflow fails, inspect the logs and the files already on PyPI before retrying. PyPI does not allow replacing an uploaded file.
+4. For each wheel and source archive, check the SHA-256 digest against the built artifact and [verify the attestation](https://docs.pypi.org/attestations/consuming-attestations/) against this repository. Confirm that the publishing workflow and commit match the release. Use the actual filenames on PyPI.
+
+```bash
+uvx --isolated pypi-attestations verify pypi \
+  --repository https://github.com/jlowin/croncierge pypi:croncierge-0.1.0-py3-none-any.whl
+uvx --isolated pypi-attestations verify pypi \
+  --repository https://github.com/jlowin/croncierge pypi:croncierge-0.1.0.tar.gz
+```
+
+Before recommending installation by package name, start the verified version from an empty directory with `uvx --isolated --from 'croncierge==0.1.0' croncierge` (substitute the release version). Connect an independent MCP client, book and receive a callback, and check the installed [feeds](feeds/README.md) and [topic messages](docs/subscriptions.mdx#receive-a-message). Keep development commands such as `dev docs` and `dev demo` tied to the checkout.
