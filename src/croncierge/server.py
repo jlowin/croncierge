@@ -254,9 +254,11 @@ class Croncierge(FastMCP):
         )
         instructions = _FEED_INSTRUCTIONS
         if catalog:
-            instructions += (
-                "\nUse list_feed_types for public source settings and list_catalog "
-                "for examples and configured feeds. Subscribe by local feed name."
+            instructions = (
+                'Call create_feed directly for a known type, such as type="pypi" '
+                'with config={"package":"fastmcp","every":"10m"}. '
+                "Use list_feed_types when you need the available types or their settings. "
+                "Subscribe by the local feed name.\n" + instructions
             )
         super().__init__(
             "Croncierge",
@@ -370,10 +372,9 @@ class Croncierge(FastMCP):
         ]
 
     async def list_catalog(self, query: str = "") -> list[CatalogEntry]:
-        """Browse public sources and configured instances offline. Try pypi/<package>,
-        npm/<package> or github/<owner>/<repo> for any public project. Examples are not exhaustive.
-        Use list_feed_types for configuration schemas and get_feed for subscriptions.
-        The first successful check records existing items without announcing them."""
+        """Look up a legacy catalog ID or configured source by name, offline.
+        To start watching a project, call create_feed directly with its type and
+        config. Use list_feed_types for settings and get_feed for subscriptions."""
         if "catalog" not in self._broker.models:
             return []
         query = query.strip()
@@ -453,17 +454,19 @@ class Croncierge(FastMCP):
         retention: Retention | None = None,
         preview: bool = False,
     ) -> FeedDetails:
-        """Create a named feed. Omit type for a publishable topic. Use type="clock"
+        """Create a named feed directly with a type and config. For public releases
+        use type="pypi" with config={"package":"fastmcp","every":"10m"} or
+        type="github" with config={"repository":"PrefectHQ/fastmcp","every":"30m"}.
+        The first successful release check records a baseline without announcing it.
+        See list_feed_types for enabled types, settings and defaults.
+        Omit type for a publishable topic. Use type="clock"
         with config={"when":"in 20m","note":"Review results"}, "every 5m", an ISO
         datetime or five-field cron. Cron and local times require an IANA timezone.
         Recurring clocks accept start and until as times or delays. For an aggregate
-        supply config={"sources":["a","b"]} with existing feed names. See list_feed_types
-        for available schemas, e.g. pypi {"package":"fastmcp","every":"10m"},
-        github {"repository":"openclaw/openclaw","every":"30m"} or catalog
-        {"source":"status/github"}. Subscribe by feed name, not source ID.
+        supply config={"sources":["a","b"]} with existing feed names.
         Retention defaults to 24h (s, m, h, d). Set inbox=true instead to keep
         events until deletion. preview=true validates without saving or starting.
-        All settings are shared. Never include credentials. Subscribe separately."""
+        All settings are shared. Never include credentials. Subscribe separately by feed name."""
         now = datetime.now(UTC)
         custom = self._broker.custom.get(type)
         feed = Definition.create(

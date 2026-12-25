@@ -18,6 +18,7 @@ from .definitions import Definition, FeedType
 from .events import producer_event
 from .feeds import Feed
 from .sqlite import SQLiteStore
+from .weather import rain
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ def feed_sensor(
     """Pass the same trusted polling factories and Python declarations as the server."""
     path = Path(database).expanduser().resolve() if database else None
     factories = {item.name: item for item in feed_types}
+    factories[rain.name] = rain
     installed = {item.name: item for item in feeds}
 
     def resolve(feed: Definition) -> Feed:

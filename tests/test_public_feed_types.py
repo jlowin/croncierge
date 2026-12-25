@@ -24,7 +24,7 @@ async def test_public_forms_and_preview_are_offline(tmp_path, monkeypatch):
         assert "enum" not in schemas["catalog"]["properties"]["source"]
         for family, field, value, default in [
             ("pypi", "package", "New_Package.Name", "5m"),
-            ("github", "repository", "OpenClaw/OpenClaw", "20m"),
+            ("github", "repository", "PrefectHQ/fastmcp", "20m"),
         ]:
             form = schemas[family]
             assert form["required"] == [field]
@@ -42,6 +42,8 @@ async def test_public_forms_and_preview_are_offline(tmp_path, monkeypatch):
                     "preview": True,
                 },
             )
+            if family == "github":
+                assert result.data.config[field] == "prefecthq/fastmcp"
             assert entry.source == f"{family}/{result.data.config[field]}"
             assert result.data.config["every"] == default
         assert not (await host.call_tool("list_feeds", {})).data
@@ -76,7 +78,7 @@ async def test_named_instances_and_legacy_aliases(tmp_path):
         ("pypi", {"package": "Dagster", "every": "3d"}, 259200),
         ("pypi", {"package": "a" * 200}, 300),
         ("github", {"repository": "a" * 39 + "/" + "b" * 100}, 1200),
-        ("github", {"repository": "OpenClaw/OpenClaw", "every": "30m"}, 1800),
+        ("github", {"repository": "PrefectHQ/fastmcp", "every": "30m"}, 1800),
         ("catalog", {"source": "status/github", "every": "1m"}, 60),
         ("catalog", {"source": "earthquakes/4.5"}, 120),
     ],

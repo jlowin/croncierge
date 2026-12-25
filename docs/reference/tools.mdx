@@ -4,21 +4,19 @@ sidebarTitle: "Tools"
 description: "Create a feed, control what it produces, publish a message, and read retained events."
 ---
 
-All clients share the feeds on this server. Use [list_feeds](#list_feeds) to find one that’s already running, [list_catalog](#list_catalog) to find a public source, or [list_feed_types](#list_feed_types) to inspect the configurations the server accepts. To receive events as they arrive, [subscribe to `feed.event`](/subscriptions) through your MCP host.
+All clients share the feeds on this server. Use [`list_feeds`](#list_feeds) to find a feed you can [subscribe to](/subscriptions). To start a new one, pass its type and settings to [`create_feed`](#create_feed). For example, a [PyPI feed](/catalog/pypi) takes a package name. [`list_feed_types`](#list_feed_types) shows the settings your server accepts.
 
 The examples show MCP tool arguments. In FastMCP, call `await client.call_tool(name, arguments)`. Read an object from `structured_content` or a list or boolean from `structured_content["result"]`.
 
-## list_catalog
+## list_feeds
 
-Look up a public source and the feeds that check it. Omit `query` to browse configured feeds, example projects, and the supported status pages and an example USGS threshold.
+List feeds alphabetically. Optional filters `type`, `status` and `inbox` must all match. Status is `active`, `paused`, `completed` or `unavailable`. A feed is unavailable when this server lacks its producer or type.
 
-An exact source ID such as `pypi/requests`, `npm/@modelcontextprotocol/sdk`, or `github/openclaw/openclaw` works even for a project outside the examples. The lookup checks the ID’s format locally. It makes no network requests, so the first successful check confirms that Croncierge can read the source. Other queries match part of a source ID, description, or feed name, ignoring case.
-
-```json list_catalog
-{"query": "fastmcp"}
+```json list_feeds
+{"status": "active"}
 ```
 
-Each result gives the source ID, description, `every_seconds`, and event kinds. A source can have several feeds with different intervals. Choose a `feed` by its interval and check its `status` with [get_feed](#get_feed). A null `feed` means the source is unconfigured and `every_seconds` shows the default. Servers started with `--no-catalog` omit this tool.
+`limit` defaults to 50 and accepts 1–100. `offset` defaults to zero. To list only rain feeds, use `{"type":"rain"}`.
 
 ## list_feed_types
 
@@ -38,17 +36,27 @@ Find out which types you can create. Each entry describes its configuration sche
 | `github` | A published [GitHub release](/catalog/github) | `repository` as `owner/repo`, optional `every` (default `20m`) |
 | `incidents` | A [service incident update](/catalog/incidents) | `service` such as `github`, optional `every` (default `2m`) |
 | `earthquake` | A [USGS report](/catalog/earthquakes) at or above the minimum | Optional `min_magnitude` (default `4.5`) and `every` (default `2m`) |
+| `rain` | A qualifying [US rain forecast](/catalog/rain), once per local date | `latitude`, `longitude`, optional `day` (`tomorrow`), `threshold` (`50`), and `every` (`1h`) |
 
-For compatibility, `type: "catalog"` accepts a source ID in `config.source`, such as `pypi/fastmcp`, `status/github`, or `earthquakes/2.5`. It shares the corresponding type’s default interval. Both forms identify the same source, so check [`list_catalog`](#list_catalog) for an existing feed before creating one.
-
-Operators can also enable [web checks](/catalog/web) on approved origins. Each accepts a `url` and an optional `every` (default `5m`).
+Operators can enable [article feeds](/catalog/articles) and [web checks](/catalog/web) on approved origins. Each accepts a `url` and an optional `every` (default `5m`).
 
 | Type | Additional settings | Event types |
 | --- | --- | --- |
+| [`articles`](/catalog/articles) | Optional `path_prefix`, default `/` | `article.published` |
 | [`uptime`](/catalog/web#check-an-http-status) | Optional `expect`, default `200` | `uptime.down`, `uptime.up` |
 | [`json`](/catalog/web#compare-a-json-field) | `path`, `equals` | `json.matched`, `json.cleared` |
 | [`statuspage`](/catalog/web#add-a-statuspage-site) | Use the origin alone for `url` | `status.incident` |
-| [`ai`](/catalog/decisions) | `question`, requires an operator-supplied decision model | `ai.matched`, `ai.cleared` |
+| [`ai`](/catalog/decisions#follow-an-answer) | `question`, requires an operator-supplied decision model | `ai.matched`, `ai.cleared` |
+
+For [`prompt`](/catalog/decisions#ask-about-approved-pages), the operator supplies a generator and a list of exact pages. Pass `question` and optional `every` (default `1h`). An answer change sends `prompt.matched` or `prompt.cleared`. Each check uses the model.
+
+Stock, price, and X feeds require a data source configured in Python. Keep credentials on the server.
+
+| Type | Source and condition | Default interval |
+| --- | --- | --- |
+| [`stock`](/catalog/stocks) | `symbol` and one of `above`, `below`, or `percent` | `5m` |
+| [`price`](/catalog/prices) | `product`, optional `currency`, and either `above` or `below` | `5m` |
+| [`x`](/catalog/x) | `username` without `@` | `15m` |
 
 Operators can disable the catalog or supply additional types. A feed attached in Python can also appear as `installed` in listings. Only the operator can supply its code.
 
@@ -80,16 +88,6 @@ Create a clock that fires once, one minute from the server’s current time.
 `create_feed`, `get_feed` and `update_feed` return the current definition and status. `now` is the server’s time. A clock includes its next UTC deadline in `next_at` and up to three local timestamps in `upcoming`. A paused clock has no upcoming times.
 
 `events` maps event types to JSON schemas for `data.payload`. `subscription` gives the event name and arguments to pass to your MCP host. The host still needs to open the subscription.
-
-## list_feeds
-
-List feeds alphabetically. Optional filters `type`, `status` and `inbox` must all match. Status is `active`, `paused`, `completed` or `unavailable`. A feed is unavailable when this server lacks its producer or type.
-
-```json list_feeds
-{"status": "active"}
-```
-
-`limit` defaults to 50 and accepts 1–100. `offset` defaults to zero.
 
 ## get_feed
 
@@ -154,3 +152,17 @@ Remove one entry from an inbox, using the `event_id` from `list_events`. This re
 ```json delete_event
 {"feed": "reviews", "event_id": "56d523ae1f87480b8dd90239bce84e80"}
 ```
+
+## list_catalog
+
+Use this lookup when working with catalog source IDs for packages, repositories, service incidents, or earthquakes. Omit `query` to browse configured feeds, example projects, supported status pages, and a sample USGS threshold.
+
+An exact source ID such as `pypi/requests`, `npm/@modelcontextprotocol/sdk`, or `github/prefecthq/fastmcp` works even for a project outside the examples. The lookup checks the ID’s format locally. It makes no network requests, so the first successful check confirms that Croncierge can read the source. Other queries match part of a source ID, description, or feed name, ignoring case.
+
+```json list_catalog
+{"query": "fastmcp"}
+```
+
+Each result gives the source ID, description, `every_seconds`, and event kinds. A source can have several feeds with different intervals. Choose a `feed` by its interval and check its `status` with [get_feed](#get_feed). A null `feed` means the source is unconfigured and `every_seconds` shows the default. Servers started with `--no-catalog` omit this tool.
+
+For compatibility, `type: "catalog"` accepts a source ID in `config.source`, such as `pypi/fastmcp`, `status/github`, or `earthquakes/2.5`. It shares the corresponding type’s default interval. If a feed already checks the same source at the same interval, you can [subscribe](/subscriptions) to it by name.

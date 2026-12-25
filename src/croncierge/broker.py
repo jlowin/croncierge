@@ -22,6 +22,7 @@ from .log import BrokerLog
 from .runtime import Timer, commit
 from .sqlite import SQLiteStore
 from .storage import Store
+from .weather import rain
 from .webhooks import AllowedWebhooks
 
 if TYPE_CHECKING:
@@ -57,11 +58,14 @@ class Broker:
             for kind in PUBLIC_TYPES:
                 del self.models[kind]
         self.custom: dict[str, FeedType[Any]] = {}
+        if catalog:
+            self.models[rain.name] = rain.config_model
+            self.custom[rain.name] = rain
         for item in feed_types:
             if (
                 item.name in self.models
                 or item.name in PUBLIC_TYPES
-                or item.name == "installed"
+                or item.name in {"installed", rain.name}
             ):
                 raise ValueError(f"Duplicate or reserved feed type: {item.name}")
             self.models[item.name] = item.config_model

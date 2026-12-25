@@ -40,8 +40,19 @@
           "catalog/github",
           "catalog/incidents",
           "catalog/earthquakes",
+          "catalog/rain"
+        ]
+      },
+      {
+        "group": "Optional feeds",
+        "icon": "plug",
+        "pages": [
+          "catalog/articles",
           "catalog/web",
-          "catalog/decisions"
+          "catalog/decisions",
+          "catalog/stocks",
+          "catalog/prices",
+          "catalog/x"
         ]
       },
       {

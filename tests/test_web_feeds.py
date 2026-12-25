@@ -84,8 +84,20 @@ async def test_mcp_discovery_preview_and_policy(tmp_path, monkeypatch):
             item.type: item.config_schema
             for item in (await client.call_tool("list_feed_types")).data
         }
-        assert {"json", "uptime", "statuspage"} <= types.keys()
+        assert {"json", "uptime", "statuspage", "articles"} <= types.keys()
         assert "ai" not in types
+        assert types["articles"]["required"] == ["url"]
+        assert types["articles"]["properties"]["path_prefix"]["default"] == "/"
+        preview = await client.call_tool(
+            "create_feed",
+            {
+                "name": "articles",
+                "type": "articles",
+                "config": {"url": URL},
+                "preview": True,
+            },
+        )
+        assert set(preview.data.events) == {"article.published"}
         assert types["uptime"]["properties"]["every"]["default"] == "5m"
         args = {"type": "uptime", "name": "availability", "preview": True}
         result = await client.call_tool(
@@ -360,7 +372,7 @@ async def test_cli_web_origins_are_explicit_and_independent_of_catalog(
     args = ["croncierge", "--db", str(tmp_path / "cli.db"), "--no-catalog"]
     monkeypatch.setattr(sys, "argv", args)
     main()
-    assert {"catalog", "uptime", "json", "statuspage", "ai"}.isdisjoint(
+    assert {"catalog", "uptime", "json", "statuspage", "articles", "ai"}.isdisjoint(
         t.type for t in await servers[-1].list_feed_types()
     )
     other = "https://www.githubstatus.com"
@@ -372,7 +384,7 @@ async def test_cli_web_origins_are_explicit_and_independent_of_catalog(
     main()
     server = servers[-1]
     types = {t.type for t in await server.list_feed_types()}
-    assert {"uptime", "json", "statuspage"} <= types
+    assert {"uptime", "json", "statuspage", "articles"} <= types
     assert not {"catalog", "ai"} & types
     for url in (ORIGIN, other):
         await server.create_feed(
@@ -400,3 +412,173 @@ def test_cli_rejects_unusable_configuration(args, reason, monkeypatch, capsys):
         main()
     assert error.value.code == 2
     assert reason in capsys.readouterr().err
+
+
+def rss(*links):
+    return (
+        '<rss version="2.0"><channel>'
+        + "".join(
+            f"<item><link>{url}</link><title>Release &amp; notes</title></item>"
+            for url in links
+        )
+        + "</channel></rss>"
+    )
+
+
+async def test_articles_are_opt_in_and_emit_all_new_safe_links(upstream):
+    with pytest.raises(ValueError, match="approved"):
+        check("articles", url="https://blog.github.com/feed/")
+    feed = check("articles", path_prefix="/blog/")
+    old = ORIGIN + "/blog/old"
+    first = ORIGIN + "/blog/first"
+    second = ORIGIN + "/blog/second"
+    unsafe = [
+        "http://status.example.com/blog/post",
+        "https://localhost/blog/a",
+        "https://127.0.0.1/blog/a",
+        "https://user@status.example.com/blog/a",
+        "https://another.example.com/blog/other",
+        ORIGIN + "/blog/../private",
+        ORIGIN + "/blog/%2E%2E/private",
+        ORIGIN + "/blog/post?token=private",
+        ORIGIN + "/other",
+    ]
+    upstream.extend(
+        [
+            rss(old),
+            rss(old, first, second, second, *unsafe),
+            rss(second, first, old),
+            rss(first),
+            rss(old, first, second),
+        ]
+    )
+    baseline = await feed.read(None)
+    assert baseline and not baseline.events
+    batch = await feed.read(baseline.cursor)
+    assert batch
+    emitted = [feed.named_event(item) for item in batch.events.values()]
+    assert [e.name for e in emitted] == ["article.published"] * 2
+    assert [e.payload.model_dump() for e in emitted] == [
+        {"url": url, "title": "Release & notes"} for url in (first, second)
+    ]
+    assert await feed.read(batch.cursor) is None
+    partial = await feed.read(batch.cursor)
+    assert partial is None or not partial.events
+    restored = await feed.read((partial or batch).cursor)
+    assert restored is None or not restored.events
+    assert not upstream
+
+
+@pytest.mark.parametrize("format", ["rss", "atom"])
+async def test_stable_entry_identity_ignores_title_and_permalink_edits(
+    upstream, format
+):
+    def document(path):
+        url = ORIGIN + path
+        if format == "rss":
+            return f'<rss version="2.0"><channel><item><guid isPermaLink="false">1</guid><title>{path}</title><link>{url}</link></item></channel></rss>'
+        return f'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>1</id><title>{path}</title><link rel="self" href="{ORIGIN}/self"/><link rel="alternate" href="{url}"/></entry></feed>'
+
+    feed = check("articles")
+    upstream.extend(
+        [document("/one"), document("/updated"), document("/two").replace(">1<", ">2<")]
+    )
+    baseline = await feed.read(None)
+    assert baseline and not baseline.events
+    assert await feed.read(baseline.cursor) is None
+    result = await feed.read(baseline.cursor)
+    assert result
+    [article] = result.events.values()
+    assert feed.named_event(article).payload.model_dump() == {
+        "url": ORIGIN + "/two",
+        "title": "/two",
+    }
+
+
+async def test_flat_sitemap_change_limit_does_not_ack_unreported_links(upstream):
+    def sitemap(count):
+        return (
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + "".join(f"<url><loc>{ORIGIN}/blog/{i}</loc></url>" for i in range(count))
+            + "</urlset>"
+        )
+
+    feed = check("articles")
+    upstream.extend(
+        [sitemap(0), sitemap(4097), sitemap(257), sitemap(257), sitemap(257)]
+    )
+    baseline = await feed.read(None)
+    assert baseline
+    with pytest.raises(ValueError, match="4096"):
+        await feed.read(baseline.cursor)
+    first = await feed.read(baseline.cursor)
+    assert first and len(first.events) == 256
+    second = await feed.read(first.cursor)
+    assert (
+        second
+        and len(second.events) == 1
+        and set(first.events).isdisjoint(second.events)
+    )
+    assert await feed.read(second.cursor) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><body/></html>",
+        "<rss>",
+        "<rss version='2.0'><channel><item/></channel></rss>",
+        "<sitemapindex><sitemap><loc>https://status.example.com/map</loc></sitemap></sitemapindex>",
+        '<!DOCTYPE urlset SYSTEM "https://status.example.com/dtd"><urlset/>',
+        '<!DOCTYPE urlset [<!ENTITY x "word">]><urlset>&x;</urlset>',
+        b'<?xml version="1.0"?><urlset>\xff</urlset>',
+        b"x" * (2 * 1024 * 1024 + 1),
+    ],
+    ids=[
+        "html",
+        "invalid",
+        "missing",
+        "index",
+        "external",
+        "entity",
+        "encoding",
+        "oversized",
+    ],
+)
+async def test_unsafe_article_documents_fail_without_following_links(upstream, body):
+    upstream.append(body)
+    with pytest.raises(ValueError):
+        await check("articles").read(None)
+    assert not upstream
+
+
+async def test_article_cursor_survives_restart_and_every_edit(tmp_path, upstream):
+    path = tmp_path / "articles.db"
+
+    def open_server():
+        return create_server(path, feed_types=web_feed_types(origins=[ORIGIN]))
+
+    upstream.extend(
+        [
+            rss(ORIGIN + "/old"),
+            rss(ORIGIN + "/new", ORIGIN + "/old"),
+            rss(ORIGIN + "/old", ORIGIN + "/new"),
+        ]
+    )
+    for i in range(3):
+        server = open_server()
+        if i == 0:
+            await server.create_feed("posts", type="articles", config={"url": URL})
+        elif i == 1:
+            await server.update_feed("posts", config={"every": "30m"})
+        async with asyncio.timeout(5), Client(server):
+            while True:
+                check_status = (await server.get_feed("posts")).check
+                if check_status and check_status.status == "ok":
+                    break
+                await asyncio.sleep(0.01)
+            history = await server.list_events("posts")
+            assert len(history.events) == min(i, 1)
+            if i:
+                assert history.events[0].data.type == "article.published"
+                assert history.events[0].data.payload["url"] == ORIGIN + "/new"

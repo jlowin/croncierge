@@ -1,0 +1,52 @@
+---
+title: "Rain forecasts"
+description: "Get an alert when the chance of rain reaches your threshold for today or tomorrow."
+---
+
+<Prompt description="Rain in Seattle">
+Let me know if there’s at least a 50% chance of rain in downtown Seattle tomorrow. Check each day and include the hour when rain is most likely.
+</Prompt>
+
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Choose a US location covered by the National Weather Service (NWS). Use a public place such as a city center. Croncierge saves the coordinates in the feed settings, where other clients of the same server can see them, and sends them to the NWS.
+
+## When you’ll hear from Croncierge
+
+By default, Croncierge checks every hour and looks at tomorrow’s forecast in the location’s time zone. An hour qualifies if the forecast mentions rain or drizzle and the chance of precipitation is at least 50%.
+
+**The first successful check is silent, even if rain is already forecast.** If tomorrow already qualifies, the feed skips that date. If the first forecast gives a 40% chance of rain and a later forecast raises it to 60%, you get an alert when Croncierge sees the change.
+
+The alert includes the local hour when rain is most likely, the percentage, and a short forecast. You get at most one alert per forecast date, even if several hours qualify or the forecast changes again.
+
+## Try it in the viewer
+
+In the [event viewer](/inspect#add-a-feed), choose **Add feed** and **Rain forecast (US)**. Name the feed `seattle-rain`. Enter `47.61` for **Latitude** and `-122.33` for **Longitude** to use central Seattle. Leave the defaults and choose **Create feed**.
+
+Look for **Listening** and a **Checked** time. Together they tell you the viewer is subscribed and Croncierge has read the forecast. Select the time to [refresh the status](/inspect#check-a-feed). An incomplete forecast or a location outside NWS coverage can cause **Retrying**.
+
+You can also choose **today** to check from the current hour through the end of the local day. **Rain chance (%)** accepts a whole number from 1 to 100.
+
+<Accordion title="MCP request and subscription">
+  Call [`create_feed`](/reference/tools#create_feed) with numeric coordinates. The feed accepts `today` or `tomorrow` for `day`.
+
+  ```json create_feed
+  {
+    "name": "seattle-rain",
+    "type": "rain",
+    "config": {
+      "latitude": 47.61,
+      "longitude": -122.33,
+      "day": "tomorrow",
+      "threshold": 50,
+      "every": "1h"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+  ```json feed.event
+  {"feeds": ["seattle-rain"]}
+  ```
+
+  The event type is `rain.forecast`. Its payload contains `date`, `timezone`, `hour`, `probability`, and `summary`. Changing only `every` preserves the last date handled.
+</Accordion>

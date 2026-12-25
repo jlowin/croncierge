@@ -38,4 +38,4 @@ jobs:
       - name: Test with Chrome and branch coverage
         run: uv run --locked --group browser pytest -q --cov=src --cov-branch --cov-report=term-missing
       - name: Exercise the optional Dagster sensor
-        run: uv run --locked --isolated --with dagster==1.13.35 pytest -q tests/test_dagster.py
+        run: uv run --locked --isolated --with dagster==1.13.35 pytest -q tests/test_dagster.py tests/test_weather.py

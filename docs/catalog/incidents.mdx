@@ -1,60 +1,61 @@
 ---
 title: "Service incidents"
-description: "Follow updates on a service’s status page or ask for a callback only when an incident is resolved."
+description: "Follow a service’s status page from the first investigation through the resolution."
 ---
 
 import Services from '/snippets/catalog/incidents.mdx'
 
-Croncierge checks each selected status page every two minutes by default. The first successful check records existing updates. A later check can report several updates for one incident, including both the initial investigation and its resolution.
+## Subscribe to a service
+
+<Prompt description="GitHub incidents">
+Let me know when GitHub posts an incident or updates one. Include the title, current status, and a link to the report.
+</Prompt>
+
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Croncierge checks GitHub’s status page every two minutes by default. It skips past updates on the first check. If an incident is already underway, you’ll hear about the next update.
+
+To confirm that the feed is running, ask when Croncierge [last checked GitHub’s status page](/catalog#check-a-feed).
 
 ## Services
 
-Use the part after `status/` as the service name. For example, the source ID `status/github` corresponds to `"service": "github"`.
+You can replace GitHub with any service below.
 
 <Services />
 
-For another service that publishes incidents through Statuspage, an operator can [approve its origin](/catalog/web#allow-a-site) and you can [follow it by URL](/catalog/web#add-a-statuspage-site).
-
-## Subscribe to a service
-
-<Prompt description="Ask your agent for resolutions only">
-Subscribe to GitHub incident resolutions through Croncierge. Tell me which incident GitHub resolved, when it was resolved in UTC, and where I can read the report.
-</Prompt>
-
-On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the status page. For GitHub, pass `{"query":"status/github"}`. If a feed already checks this source at the interval you want, use its name in the subscription below.
-
-Otherwise call [`create_feed`](/reference/tools#create_feed) with the service name in `config.service`. You can change the [check interval](/catalog#change-the-interval) later without losing your place. Changing the service starts a new baseline.
-
-```json create_feed
-{
-  "name": "github-status",
-  "type": "incidents",
-  "config": {
-    "service": "github",
-    "every": "2m"
-  }
-}
-```
-
-[Subscribe](/subscriptions) to `feed.event` with a filter for resolutions.
-
-```json feed.event
-{
-  "feeds": ["github-status"],
-  "kinds": ["resolved"]
-}
-```
-
-The `kinds` filter matches the status on each update. Choose one or more of `investigating`, `identified`, `monitoring`, `resolved`, and `postmortem`. Omit `kinds` to receive every update, including multiple updates with the same status.
+An operator can also [enable another Statuspage site](/catalog/web#add-a-statuspage-site).
 
 ## Incident details
 
-GitHub marked [Incident with Webhooks](https://www.githubstatus.com/incidents/3frb6d8ttxj6) resolved at 21:00 UTC on December 13, 2026. An update marked `monitoring` would have stayed in the feed, but only the `resolved` update reaches this subscriber. Its `payload.occurred_at` gives the time GitHub posted the resolution.
+GitHub marked [Incident with Webhooks](https://www.githubstatus.com/incidents/3frb6d8ttxj6) resolved at 21:00 UTC on December 13, 2026. This is a past update, so a new feed won’t announce it.
 
-Use `payload.details.incident_id` to group updates for one incident and `payload.details.update_id` to identify a particular update. An incident can disappear from the page without a resolution.
+One incident can have several updates. If you’re waiting for recovery, ask “Only notify me when GitHub marks an incident resolved.”
+
+<Accordion title="MCP request and subscription">
+  For [`create_feed`](/reference/tools#create_feed), use the part of the source ID after `status/`. For example, `status/github` gives you the service name `github`.
+
+  ```json create_feed
+  {
+    "name": "github-status",
+    "type": "incidents",
+    "config": {
+      "service": "github",
+      "every": "2m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with these arguments. If you already have this feed, use its name and skip creation.
+
+  ```json feed.event
+  {"feeds": ["github-status"]}
+  ```
+
+  To receive resolutions only, add `"kinds": ["resolved"]` to the subscription. This skips `monitoring` updates. An incident disappearing from the page doesn’t count as a resolution.
+
+  Group updates by `payload.details.incident_id` and identify individual posts by `payload.details.update_id`. A long outage can hide posts that fall off the status page. Croncierge can also skip backdated updates older than the latest one it has seen.
+</Accordion>
 
 <Accordion title="Historical callback data">
-  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+  Here’s the `data` field of a [`feed.event` callback](/reference/event) for the historical example.
 
   ```json data
   {
@@ -74,5 +75,3 @@ Use `payload.details.incident_id` to group updates for one incident and `payload
   }
   ```
 </Accordion>
-
-Status pages keep a limited history. A long outage can hide updates, and a backdated update older than the latest one already seen can be skipped.

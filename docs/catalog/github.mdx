@@ -1,68 +1,70 @@
 ---
 title: "GitHub releases"
-description: "Receive the tag and release link when a repository publishes a GitHub release."
+description: "Get a link to the release notes when a public repository publishes a release."
 ---
-
-Croncierge checks [GitHub Releases](https://docs.github.com/en/rest/releases/releases#list-releases) every 20 minutes by default. The first successful check records existing releases. Later checks announce newly published releases. Drafts, prereleases, and tags without a release are excluded.
-
-## Repositories
-
-Use the owner and repository name for any public GitHub repository. Set `config.every` to [choose an interval](/catalog#change-the-interval) for that feed. For example, `psf/requests` follows GitHub releases of Requests. To follow package uploads to PyPI, use the [PyPI feed](/catalog/pypi) for `requests`.
 
 ## Subscribe to a repository
 
-<Prompt description="Ask your agent for release links">
-Use Croncierge to check astral-sh/uv on GitHub every 30 minutes. For each new release, show me its publication date and use the tag as a link to the release notes.
+<Prompt description="FastMCP on GitHub">
+Let me know when PrefectHQ/fastmcp publishes a new GitHub release. Include the tag and a link to the release notes.
 </Prompt>
 
-On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) with the source ID `github/<owner>/<repo>`. For uv, pass `{"query":"github/astral-sh/uv"}`. If a feed already checks the repository every 30 minutes, use its name in the subscription below.
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). For another repository, use the owner and repository name from its GitHub URL.
 
-Otherwise call [`create_feed`](/reference/tools#create_feed) with the repository in `config.repository` and a name for the feed.
+Croncierge checks GitHub every 20 minutes by default. The first check skips existing releases. Later checks announce new published releases. Drafts, prereleases, and tags without a release are excluded.
 
-```json create_feed
-{
-  "name": "uv",
-  "type": "github",
-  "config": {
-    "repository": "astral-sh/uv",
-    "every": "30m"
-  }
-}
-```
-
-[Subscribe](/subscriptions) to `feed.event` using the feed name. The feed name alone selects every release from this repository. All of them have `kind` set to `release`.
-
-```json feed.event
-{"feeds": ["uv"]}
-```
+You can [verify the feed](/catalog#check-a-feed) by asking when Croncierge last checked the FastMCP repository successfully.
 
 ## Release details
 
-The agent can pair `payload.details.tag` with `payload.url` to link to [0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0). The publication date, December 17, 2026, comes from `payload.occurred_at`.
+GitHub published [FastMCP v4.2.0](https://github.com/prefecthq/fastmcp/releases/tag/v4.2.0) at 17:07 UTC on November 13, 2026. The package appeared on [PyPI](/catalog/pypi#release-details) about two minutes later. A new feed won’t announce that past release.
 
-The subscription matches the local feed name `uv` in `data.feed`. The original source ID, `github/astral-sh/uv`, stays in `data.payload.feed`. Editing a release with the same `release_id` produces no new callback.
+Choose GitHub for release notes and PyPI for the package you can install. If you follow both, you can receive two updates for the same version.
+
+<Accordion title="MCP request and subscription">
+  This [`create_feed`](/reference/tools#create_feed) example checks the repository every 30 minutes.
+
+  ```json create_feed
+  {
+    "name": "fastmcp-github",
+    "type": "github",
+    "config": {
+      "repository": "prefecthq/fastmcp",
+      "every": "30m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with these arguments. If you already have this feed, use its name and skip creation.
+
+  ```json feed.event
+  {"feeds": ["fastmcp-github"]}
+  ```
+
+  Read the tag from `payload.details.tag` and the link from `payload.url`. Editing an existing release with the same `release_id` won’t send another callback.
+
+  Each check reads the first 15 [GitHub results](https://docs.github.com/en/rest/releases/releases#list-releases). A burst of releases or a long outage can push a release outside that window. Croncierge skips backdated entries older than the latest release it has seen. GitHub [shares anonymous request limits by IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), so other traffic can delay a check.
+</Accordion>
 
 <Accordion title="Historical callback data">
-  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+  Here’s the `data` field of a [`feed.event` callback](/reference/event) for the historical example.
 
   ```json data
   {
-    "feed": "uv",
+    "feed": "fastmcp-github",
     "type": "github.release",
     "payload": {
-      "feed": "github/astral-sh/uv",
+      "feed": "github/prefecthq/fastmcp",
       "kind": "release",
-      "title": "astral-sh/uv 0.14.0",
-      "url": "https://github.com/astral-sh/uv/releases/tag/0.14.0",
-      "occurred_at": "2026-12-17T22:59:47Z",
+      "title": "prefecthq/fastmcp v4.2.0",
+      "url": "https://github.com/prefecthq/fastmcp/releases/tag/v4.2.0",
+      "occurred_at": "2026-11-13T17:07:01Z",
       "details": {
-        "repository": "astral-sh/uv",
-        "tag": "0.14.0",
-        "release_id": 487145169
+        "repository": "prefecthq/fastmcp",
+        "tag": "v4.2.0",
+        "release_id": 444501230
       }
     }
   }
   ```
 </Accordion>
-
-Each check reads the first 15 results from GitHub. A burst of releases or an outage can push a release outside that window. Croncierge also skips backdated entries older than the latest release it has seen. GitHub [shares anonymous request limits by IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), so other traffic can delay a check.

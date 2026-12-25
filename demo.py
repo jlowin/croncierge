@@ -125,6 +125,10 @@ class Desk:
         )
         self.ready = self.trace[0]
 
+    def notify(self):
+        self.changed.set()
+        self.changed = asyncio.Event()
+
     def report(self, stage, **data):
         self.sequence += 1
         record = {
@@ -134,8 +138,7 @@ class Desk:
             **data,
         }
         self.trace.append(record)
-        self.changed.set()
-        self.changed = asyncio.Event()
+        self.notify()
         if self.args.once:
             print(json.dumps(record), flush=True)
         else:
@@ -201,6 +204,9 @@ class Desk:
                 return Response(status_code=400)
         try:
             async with self.worker.lock:
+                if request.url.path == "/feeds/status" and data is not None:
+                    await self.watches.refresh(data)
+                    return Response(status_code=204)
                 if request.url.path == "/feeds" and data is not None:
                     try:
                         if request.method == "POST":
@@ -267,7 +273,9 @@ class Desk:
 
 
 async def viewer(desk):
-    desk.watches = Watches(desk.worker, external=bool(desk.args.url))
+    desk.watches = Watches(
+        desk.worker, external=bool(desk.args.url), notify=desk.notify
+    )
     if (
         not desk.args.no_catalog
         and "list_feed_types" in desk.ready["scheduler"]["tools"]
@@ -316,6 +324,7 @@ async def viewer(desk):
             *(Route(path, asset) for path in assets),
             Route("/trace", desk.stream),
             Route("/call", desk.command, methods=["POST", "PATCH", "DELETE"]),
+            Route("/feeds/status", desk.command, methods=["POST"]),
             Route("/feeds", desk.command, methods=["POST", "DELETE"]),
             Route("/schedules", desk.command, methods=["POST"]),
         ],

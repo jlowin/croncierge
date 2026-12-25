@@ -1,61 +1,59 @@
 ---
 title: "PyPI releases"
-description: "Receive a version number and PyPI link when a package publishes a new stable release."
+description: "Find out when a new version of a Python package is ready to install."
 ---
-
-Croncierge checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes by default. The first successful check records existing versions. After that, each new stable version produces one event, even when the project uploads dozens of wheels.
-
-## Packages
-
-Use the name of any public PyPI project. Each feed has its own [check interval](/catalog#change-the-interval). For example, `{"package":"fastmcp","every":"10m"}` checks FastMCP every ten minutes. Another feed with `{"package":"dagster","every":"3d"}` checks Dagster every three days.
 
 ## Subscribe to a package
 
-<Prompt description="Ask your agent to skip patch releases">
-Use Croncierge to check FastMCP on PyPI every 10 minutes. Subscribe to major and minor releases and give me the version number and PyPI link for each one.
+<Prompt description="FastMCP on PyPI">
+Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
 </Prompt>
 
-On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"pypi/fastmcp"}`. The short ID `fastmcp` refers to the same source. If a feed already checks it every ten minutes, use that feed’s name in the subscription below.
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). For another Python package, use the name you’d give to `pip install`.
 
-Otherwise call [`create_feed`](/reference/tools#create_feed) with the package name in `config.package`. This example names the FastMCP feed `releases`.
+Croncierge checks PyPI every five minutes by default. The first check records existing versions quietly. After that, each new stable version, including a patch, produces one notification even if the project uploads several files.
 
-```json create_feed
-{
-  "name": "releases",
-  "type": "pypi",
-  "config": {
-    "package": "fastmcp",
-    "every": "10m"
-  }
-}
-```
-
-To receive major and minor releases, [subscribe](/subscriptions) to `feed.event` with these arguments. Omit `kinds` to include patches.
-
-```json feed.event
-{
-  "feeds": ["releases"],
-  "kinds": ["major", "minor"]
-}
-```
-
-You can open the same subscription from a terminal with [uv](https://docs.astral.sh/uv/getting-started/installation/).
-
-```bash
-uvx croncierge listen releases \
-  --kind major --kind minor
-```
+You can [check the feed](/catalog#check-a-feed) before the next release. Ask your agent when Croncierge last checked FastMCP on PyPI successfully.
 
 ## Release details
 
-[FastMCP 4.2.0](https://pypi.org/project/fastmcp/4.2.0/) matches this subscription because its `kind` is `minor`. The agent can build that link from `payload.project`, `payload.version`, and `payload.url`. The `published_at` field gives the upload time of the first eligible file for the version.
+For example, [FastMCP 4.2.0](https://pypi.org/project/fastmcp/4.2.0/) appeared on PyPI about two minutes after the [GitHub release](/catalog/github#release-details). A new feed won’t send that past release.
+
+You can ask for a different interval, such as “Check FastMCP every ten minutes.” To limit alerts, ask “Only notify me about major and minor releases.”
+
+<Accordion title="MCP request and subscription">
+  This [`create_feed`](/reference/tools#create_feed) example checks FastMCP every ten minutes. Use the public PyPI package name in `package`.
+
+  ```json create_feed
+  {
+    "name": "fastmcp-releases",
+    "type": "pypi",
+    "config": {
+      "package": "fastmcp",
+      "every": "10m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with these arguments. If you already have this feed, use its name and skip creation.
+
+  ```json feed.event
+  {"feeds": ["fastmcp-releases"]}
+  ```
+
+  For major and minor releases only, add `"kinds": ["major", "minor"]` to the subscription. To listen for all stable releases from a terminal, run `uvx croncierge listen fastmcp-releases`.
+
+  Croncierge reads the [PyPI Simple API](https://docs.pypi.org/api/index-api/). It considers wheels and `.tar.gz` source archives, skips yanked files, and excludes prereleases, development releases, post-releases, and local versions. A patch on an older maintenance branch still qualifies. PyPI caching can delay detection.
+
+  A nonzero number in the third version component or later means `patch`. Otherwise a nonzero second component means `minor`. All other releases count as `major`.
+</Accordion>
 
 <Accordion title="Historical callback data">
-  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+  Here’s the `data` field of a [`feed.event` callback](/reference/event) for the historical example.
 
   ```json data
   {
-    "feed": "releases",
+    "feed": "fastmcp-releases",
     "type": "pypi.release",
     "payload": {
       "version": "4.2.0",
@@ -67,7 +65,3 @@ uvx croncierge listen releases \
   }
   ```
 </Accordion>
-
-Stable versions can have any number of release components. A nonzero number in the third position or later means `patch`. Otherwise a nonzero second number means `minor`. All other releases count as `major`. A new patch on an older maintenance branch still counts as a new release.
-
-Croncierge looks for wheels (`.whl`) and source archives (`.tar.gz`). It skips yanked files, prereleases, development releases, post-releases, and versions with local labels. Caching on PyPI can delay detection.

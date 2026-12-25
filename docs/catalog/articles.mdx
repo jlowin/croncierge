@@ -1,0 +1,62 @@
+---
+title: "New articles"
+description: "Follow new links in an RSS feed, Atom feed, or sitemap."
+---
+
+## Follow a publication
+
+<Prompt description="GitHub Blog posts">
+Follow the GitHub Blog at https://blog.github.com/feed/ and send me the title and link for each new post.
+</Prompt>
+
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent) once the server operator has [enabled the site](#enable-a-site).
+
+Croncierge checks the feed every five minutes by default. The first check quietly records existing posts. After that, you’ll get a link for each new entry, plus the title if the publisher supplies one. Croncierge only reads the feed. It never opens the linked articles.
+
+You can [check when Croncierge last read the feed](/catalog#check-a-feed) before the next post appears.
+
+## Follow one section
+
+To hear only about security posts, ask your agent to limit the GitHub Blog feed to links under `/security/`. Croncierge checks the start of each article’s URL path, so a security story filed under another section won’t match.
+
+<Accordion title="MCP request and subscription">
+  Use [`create_feed`](/reference/tools#create_feed) with the direct feed URL. This example includes every section. For security posts only, set `path_prefix` to `"/security/"`.
+
+  ```json create_feed
+  {
+    "name": "github-blog",
+    "type": "articles",
+    "config": {
+      "url": "https://blog.github.com/feed/",
+      "every": "5m",
+      "path_prefix": "/"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+  ```json feed.event
+  {"feeds": ["github-blog"]}
+  ```
+
+  Each `article.published` event includes `payload.url` and `payload.title`. The title is limited to 512 characters and can be null. Treat it as untrusted text.
+
+  Croncierge identifies entries by RSS `guid`, Atom `id`, or the link when neither is available. Reordering entries or editing a title keeps the same identity. A post that disappears between checks can be missed.
+</Accordion>
+
+## Enable a site
+
+Approve the site that publishes the feed when you [start Croncierge](/hosting#start-a-server).
+
+```bash
+uvx croncierge --allow-feed-origin https://blog.github.com
+```
+
+The flag also enables [web checks](/catalog/web#allow-a-site) on **any path** at that origin. For [Dagster](/catalog/web#check-approved-websites-with-dagster), configure the same origins in Python on both the server and sensor. Croncierge skips links outside approved origins. If articles live on another host, review it before adding a separate flag. Use the direct HTTPS feed URL because Croncierge doesn’t follow redirects.
+
+<Accordion title="Supported formats and limits">
+  Use RSS 2.0, Atom, or a flat XML sitemap (`urlset`). Sitemap indexes are unsupported. Each entry needs a link. Only absolute URLs that meet the [web origin rules](/catalog/web#allow-a-site) qualify.
+
+  Croncierge accepts uncompressed UTF-8 XML up to 2 MiB and 4,096 entries per check. It reports up to 256 new entries at a time. Additional entries can arrive on later checks if they remain in the feed.
+</Accordion>

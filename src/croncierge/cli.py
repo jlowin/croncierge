@@ -137,7 +137,7 @@ def main() -> None:
         "--allow-feed-origin",
         action="append",
         metavar="HTTPS_ORIGIN",
-        help="Allow uptime, json and statuspage feeds on this exact public HTTPS origin. Repeat to allow more. Local scheduler only.",
+        help="Allow uptime, json, articles and statuspage feeds on this exact public HTTPS origin. Repeat to allow more. Local scheduler only.",
     )
     parser.add_argument(
         "--no-catalog",

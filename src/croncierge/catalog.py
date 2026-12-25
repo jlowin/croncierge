@@ -52,7 +52,7 @@ def _repository(value: str) -> str:
     owner, _, repo = value.partition("/")
     if "--" in owner or repo in {".", ".."}:
         raise ValueError(
-            "Use a public GitHub owner/repository, e.g. openclaw/openclaw."
+            "Use a public GitHub owner/repository, e.g. PrefectHQ/fastmcp."
         )
     return value.lower()
 
@@ -72,7 +72,7 @@ Repository = Annotated[
     Field(
         pattern=r"^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}$",
         description="Public GitHub owner/repository, without a URL or credentials.",
-        examples=["openclaw/openclaw"],
+        examples=["PrefectHQ/fastmcp"],
     ),
     AfterValidator(_repository),
 ]

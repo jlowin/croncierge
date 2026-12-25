@@ -1,0 +1,67 @@
+---
+title: "Stock alerts"
+description: "Follow a US stock’s price or its percentage change from the daily open."
+---
+
+Stock alerts require a [market data connection](#connect-a-market-data-source) on your Croncierge server. If your operator has enabled it, give your agent the ticker and the move you care about.
+
+<Prompt description="Microsoft shares">
+Let me know when MSFT is up at least 2% from today’s opening price. Include the opening price, latest trade price, and time of the trade.
+</Prompt>
+
+Croncierge checks every five minutes by default. The first usable trade sets the starting point silently. If a later trade crosses the 2% threshold, you’ll get an alert. Percentage alerts fire at most once per New York trading date.
+
+You can also ask for a price in US dollars. A price alert fires when a check finds the stock strictly above or below the amount you chose. It can fire again after the price returns to the threshold or crosses back. A move between checks can go unnoticed.
+
+<Accordion title="MCP request and subscription">
+  Use [`create_feed`](/reference/tools#create_feed) with exactly one of `percent`, `above`, or `below`. A positive percentage tracks a rise. Use `-2` for a decline of at least 2%.
+
+  ```json create_feed
+  {
+    "name": "msft-move",
+    "type": "stock",
+    "config": {
+      "symbol": "MSFT",
+      "percent": 2,
+      "every": "5m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+  ```json feed.event
+  {"feeds": ["msft-move"]}
+  ```
+
+  A `stock.percent` event includes `symbol`, `price`, `timestamp`, `threshold`, `open_price`, and `move_percent` in its payload. Dollar alerts use `stock.above` or `stock.below`.
+</Accordion>
+
+## Connect a market data source
+
+The supplied Alpaca reader uses IEX trades only. Prices can differ from a consolidated US market quote. Use a trusted server because its clients can start checks against the operator’s data account.
+
+Save this as `stock_server.py`. Supply the Alpaca credentials to the server process through the environment variables shown below. Keep credentials out of prompts and feed settings.
+
+```python stock_server.py
+import os
+
+from croncierge import Croncierge
+from croncierge.markets import alpaca_iex, stock_feed_type
+
+reader = alpaca_iex(
+    key_id=os.environ["APCA_API_KEY_ID"],
+    secret_key=os.environ["APCA_API_SECRET_KEY"],
+)
+feed_types = [stock_feed_type(reader)]
+
+if __name__ == "__main__":
+    server = Croncierge("stocks.db", feed_types=feed_types)
+    server.run(transport="http", host="127.0.0.1", port=8765)
+```
+
+From the directory containing the script, run `uv run --no-project --with croncierge python stock_server.py`. For another authorized data source, pass an async function that takes a symbol and returns a `StockQuote` to `stock_feed_type`.
+
+Croncierge skips trades more than 15 minutes old, future trades, and trades from a different New York date. It only uses trades newer than the last one processed. A percentage check also needs an opening price dated that same day. A [successful check](/catalog#check-a-feed) can therefore produce no alert outside market hours.
+
+For [Dagster polling](/dagster#run-optional-feeds), give the sensor the same reader and credentials.

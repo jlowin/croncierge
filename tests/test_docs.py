@@ -9,9 +9,10 @@ import sys
 from collections import Counter
 from contextlib import AsyncExitStack, aclosing, suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from textwrap import dedent
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -28,12 +29,14 @@ from support import next_push, serve
 from croncierge import (
     FEED_EVENT,
     AllowedWebhooks,
+    Feed,
     available_feeds,
     catalog,
     create_server,
     get_feed,
     npm,
     releases,
+    weather,
 )
 from croncierge._http import PublicFeed
 from croncierge.broker import Broker
@@ -310,6 +313,106 @@ async def test_docs_catalog_family_examples_work_through_mcp(
         assert replay.events == [event]
 
 
+async def test_rain_guide_alerts_when_tomorrows_forecast_crosses_threshold(
+    tmp_path, monkeypatch
+):
+    examples = dict(arguments("catalog/rain.mdx"))
+    request = examples["create_feed"]
+    filters = examples[FEED_EVENT]
+    zone = ZoneInfo("America/Los_Angeles")
+    observed_at = datetime(2026, 12, 25, 22, tzinfo=UTC)
+
+    class ForecastClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return observed_at.astimezone(tz)
+
+    monkeypatch.setattr(weather, "datetime", ForecastClock)
+    tomorrow = observed_at.astimezone(zone).date() + timedelta(days=1)
+    midnight = datetime.combine(tomorrow, datetime.min.time(), zone)
+    peak = midnight.replace(hour=12)
+    first = midnight.astimezone(UTC)
+    last = (midnight + timedelta(days=1)).astimezone(UTC)
+    reads = 0
+
+    def respond(upstream):
+        nonlocal reads
+        assert upstream.method == "GET"
+        if upstream.url.path == "/points/47.6100,-122.3300":
+            return httpx2.Response(
+                200,
+                json={
+                    "properties": {
+                        "gridId": "SEW",
+                        "gridX": 124,
+                        "gridY": 67,
+                        "timeZone": zone.key,
+                    }
+                },
+            )
+        assert str(upstream.url) == (
+            "https://api.weather.gov/gridpoints/SEW/124,67/forecast/hourly"
+        )
+        reads += 1
+        periods = []
+        for n in range(int((last - first).total_seconds() / 3600)):
+            hour = first + timedelta(hours=n)
+            periods.append(
+                {
+                    "startTime": hour.isoformat(),
+                    "endTime": (hour + timedelta(hours=1)).isoformat(),
+                    "shortForecast": "Rain Likely",
+                    "probabilityOfPrecipitation": {
+                        "unitCode": "wmoUnit:percent",
+                        "value": 60 if reads > 1 and hour == peak else 40,
+                    },
+                }
+            )
+        return httpx2.Response(200, json={"properties": {"periods": periods}})
+
+    monkeypatch.setattr(
+        weather,
+        "client",
+        lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
+    )
+    producer = Broker.producer
+
+    def fast_producer(self, definition):
+        source = producer(self, definition)
+        assert isinstance(source, Feed)
+        return replace(source, every=0.05)
+
+    monkeypatch.setattr(Broker, "producer", fast_producer)
+    async with (
+        Client(
+            create_server(tmp_path / "rain.db"), extensions=[EventsClientExtension()]
+        ) as client,
+        asyncio.timeout(10),
+        AsyncExitStack() as stack,
+        asyncio.TaskGroup() as tasks,
+    ):
+        incoming, cursor = await next_push(client, FEED_EVENT, filters, stack, tasks)
+        receipt = (await client.call_tool("create_feed", request)).structured_content
+        assert receipt["name"] == "seattle-rain"
+        assert receipt["config"] == request["config"]
+        assert set(receipt["events"]) == {"rain.forecast"}
+        event = await incoming
+        assert reads >= 2
+        assert event.data == {
+            "feed": "seattle-rain",
+            "type": "rain.forecast",
+            "payload": {
+                "date": tomorrow.isoformat(),
+                "timezone": zone.key,
+                "hour": peak.isoformat(),
+                "probability": 60,
+                "summary": "Rain Likely",
+            },
+        }
+        replay = await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
+        assert replay.events == [event]
+
+
 async def test_documented_catalog_event_matches_a_parsed_github_release(
     monkeypatch, catalog_snapshots
 ):
@@ -317,7 +420,7 @@ async def test_documented_catalog_event_matches_a_parsed_github_release(
         dict(arguments("reference/event.mdx"))["github.release"]
     )
     source = get_feed("github/astral-sh/uv")
-    sample = catalog_snapshots["github"]
+    sample = catalog_snapshots["github_uv_reference"]
     responses = iter((sample["baseline"], sample["updated"]))
 
     def snapshot(request):

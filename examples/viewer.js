@@ -208,6 +208,7 @@ function showAgenda(row) {
 }
 
 function update() {
+  if (state.feeds) renderWatches();
   const live = online && !state.disconnected;
   $("connection").classList.toggle("live", live);
   text("connection", live ? new URL(records[0].scheduler.url).host : "Disconnected");
@@ -240,7 +241,6 @@ feed.onmessage = (event) => {
     text("scheduler", ready.scheduler.url);
     text("inbox", ready.inbox.url);
   }
-  renderWatches();
   records = snapshot;
   online = true;
   update();
@@ -314,35 +314,52 @@ const typeLabels = {
   npm: "npm releases",
   incidents: "Service incidents",
   earthquake: "Earthquakes",
+  rain: "Rain forecast (US)",
 };
 
-function configureTarget() {
-  const { target, fields } = state.forms[$("feedType").value];
-  const field = fields[target];
+function targetControl(target, field) {
+  const label = document.createElement("label");
+  const title = document.createElement("span");
+  const titles = { min_magnitude: "Minimum magnitude", threshold: "Rain chance (%)" };
+  title.textContent = titles[target] || field.title;
+  title.id = "label-" + target;
   const input = document.createElement(field.enum ? "select" : "input");
-  input.id = "feedTarget";
+  input.name = target;
   input.required = true;
   input.setAttribute("aria-describedby", "targetHint");
-  input.setAttribute("aria-labelledby", "targetLabel");
+  input.setAttribute("aria-labelledby", title.id);
   if (field.enum) {
     for (const choice of field.enum) input.add(new Option(choice, choice));
     input.value = field.default ?? field.examples?.[0] ?? field.enum[0];
-  } else if (field.type === "number") {
+  } else if (field.type === "number" || field.type === "integer") {
     input.type = "number";
     input.min = field.minimum;
     input.max = field.maximum;
-    input.step = field.multipleOf;
-    input.value = field.default;
+    input.step = field.multipleOf ?? (field.type === "integer" ? "1" : "any");
+    input.value = field.default ?? "";
+    input.placeholder = field.examples?.[0] ?? "";
   } else {
     input.autocomplete = "off";
     input.spellcheck = false;
     input.placeholder = field.examples?.[0] || "";
   }
-  $("feedTarget").replaceWith(input);
-  text("targetLabel", target === "min_magnitude" ? "Minimum magnitude" : field.title);
-  text("targetHint", field.type === "number"
-    ? "USGS reports from " + field.minimum + " to " + field.maximum + ", in steps of " + field.multipleOf + "."
-    : field.description);
+  label.append(title, input);
+  return label;
+}
+
+function configureTarget() {
+  const type = $("feedType").value;
+  const { targets, fields } = state.forms[type];
+  const group = $("feedTargets");
+  group.classList.toggle("coordinates", type === "rain");
+  group.replaceChildren(...targets.map((key) => targetControl(key, fields[key])));
+  const field = fields[targets[0]];
+  let hint = field.description;
+  if (type === "earthquake")
+    hint = "Choose a threshold from " + field.minimum + " to " + field.maximum + " in steps of " + field.multipleOf + ".";
+  if (type === "rain")
+    hint = "US coordinates are shared with the National Weather Service. Uses the location’s local day.";
+  text("targetHint", hint);
   const every = fields.every;
   $("feedEvery").value = every.default || "";
   $("feedEvery").required = every.default != null;
@@ -367,20 +384,20 @@ $("addFeed").onclick = () => {
 };
 $("closeFeed").onclick = () => $("feedDialog").close();
 
-async function changeWatch(method, data) {
+async function changeWatch(method, data, path = "/feeds") {
   if (pending || !online) return;
   pending = true;
   controls();
   text("feedError", "");
   text("notice", "");
   try {
-    const result = await fetch("/feeds", {
+    const result = await fetch(path, {
       method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     if (!result.ok) throw Error((await result.text()) || "Could not update the feed.");
-    if (method === "POST") $("feedDialog").close();
+    if (method === "POST" && path === "/feeds") $("feedDialog").close();
   } catch (error) {
     text($("feedDialog").open ? "feedError" : "notice", error.message);
   } finally {
@@ -392,9 +409,9 @@ async function changeWatch(method, data) {
 $("feedForm").onsubmit = (event) => {
   event.preventDefault();
   const type = $("feedType").value;
-  const input = $("feedTarget");
-  const value = input.type === "number" ? input.valueAsNumber : input.value.trim();
-  const config = { [state.forms[type].target]: value };
+  const config = {};
+  for (const input of $("feedTargets").querySelectorAll("input, select"))
+    config[input.name] = input.type === "number" ? input.valueAsNumber : input.value.trim();
   const every = $("feedEvery").value.trim();
   if (every) config.every = every;
   changeWatch("POST", { type, config, name: $("feedName").value.trim(), inbox: $("feedInbox").checked });
@@ -403,7 +420,7 @@ $("feedForm").onsubmit = (event) => {
 function renderWatches() {
   $("addFeed").hidden = !Object.keys(state.forms).length;
   const watches = $("watches");
-  const key = JSON.stringify(state.feeds);
+  const key = JSON.stringify([state.feeds, online, state.disconnected]);
   if (key === watches.dataset.snapshot) return;
   watches.dataset.snapshot = key;
   watches.replaceChildren();
@@ -411,7 +428,27 @@ function renderWatches() {
     const row = document.createElement("div");
     row.className = "line";
     const name = document.createElement("span");
-    name.textContent = item.name + (item.listening ? " · " + (item.config.every || "default interval") : " · disconnected");
+    const refresh = document.createElement("button");
+    refresh.className = "checkStatus";
+    refresh.setAttribute("aria-label", "Refresh status for " + item.name);
+    refresh.title = "Refresh from the server";
+    refresh.onclick = () => changeWatch("POST", { id: item.id }, "/feeds/status");
+    const check = item.check;
+    const statuses = {
+      pending: "Waiting for first check",
+      retrying: "Retrying",
+      changed: "Feed changed",
+      unavailable: "Status unavailable",
+    };
+    const last = check.last_success_at;
+    const checked = last && new Date(last);
+    const stamp = checked && (checked.toDateString() === new Date().toDateString()
+      ? time(last) : checked.toLocaleString());
+    const status = check.status === "ok" && stamp ? "Checked " + stamp : statuses[check.status];
+    refresh.textContent = (status || "Status unavailable") + " ↻";
+    const live = online && item.listening && !state.disconnected;
+    name.textContent = item.name + " · " + item.config.every + (live ? " · Listening" : " · Disconnected");
+    name.append(refresh);
     const stop = document.createElement("button");
     stop.textContent = state.external ? "Stop listening" : "Remove";
     stop.setAttribute("aria-label", stop.textContent + " " + item.name);

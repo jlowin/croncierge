@@ -17,7 +17,7 @@ import httpx2
 from fastmcp.server.auth import ssrf
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import _snapshots
+from . import _articles, _snapshots
 from ._http import PublicFeed
 from .catalog import Interval, interval_seconds
 from .definitions import FeedType
@@ -76,6 +76,48 @@ class JSONConfig(_WebConfig):
         description="Slash-separated object keys, e.g. /status/indicator.",
     )
     equals: Annotated[str, Field(max_length=512)] | bool | int | float
+
+
+class ArticlesConfig(_WebConfig):
+    """Emit article.published for new RSS 2.0, Atom or flat sitemap entries."""
+
+    url: str = Field(
+        max_length=2048,
+        description="Public feed on an approved HTTPS origin. Article origins must also be approved.",
+        examples=["https://blog.github.com/feed/"],
+    )
+    path_prefix: str = Field(
+        default="/",
+        pattern=r"^/[a-zA-Z0-9._~/+%-]*$",
+        max_length=512,
+        description="Only include links whose path starts with this prefix.",
+    )
+
+
+@dataclass(frozen=True)
+class _Articles(PublicFeed):
+    config: ArticlesConfig = field(kw_only=True)
+    allowed: frozenset[str] = field(kw_only=True)
+
+    def _accept(self, url: str) -> bool:
+        if len(url) > 2048:
+            return False
+        try:
+            origin = _origin(url)
+        except ValueError:
+            return False
+        path = url[len(origin) :] or "/"
+        if re.search(r"%(?![0-9a-f]{2})|%(?:2f|5c|2e|0[0-9a-f])", path, re.IGNORECASE):
+            return False
+        if any(part in {".", ".."} for part in path.split("/")):
+            return False
+        return origin in self.allowed and path.startswith(self.config.path_prefix)
+
+    async def poll(self, cursor: str | None) -> Batch | None:
+        _, _, body = await _fetch(
+            self.config.url, status_only=False, limit=2 * 1024 * 1024
+        )
+        return await asyncio.to_thread(_articles.changes, body, cursor, self._accept)
 
 
 class StatuspageConfig(_WebConfig):
@@ -325,9 +367,23 @@ def web_feed_types(
             "Supply HTTPS origins without paths, e.g. https://status.example.com."
         )
 
-    def build(config: UptimeConfig | JSONConfig | AIConfig | StatuspageConfig) -> Feed:
+    def build(
+        config: UptimeConfig
+        | JSONConfig
+        | AIConfig
+        | StatuspageConfig
+        | ArticlesConfig,
+    ) -> Feed:
         if _origin(config.url) not in allowed:
             raise ValueError("This origin has not been approved by the operator.")
+        if isinstance(config, ArticlesConfig):
+            return _Articles(
+                "articles",
+                every=interval_seconds(config.every),
+                config=config,
+                allowed=allowed,
+                events={"article.published": _articles.Article},
+            )
         if isinstance(config, StatuspageConfig):
             return _Statuspage(
                 "statuspage",
@@ -355,6 +411,7 @@ def web_feed_types(
     types: list[FeedType[Any]] = [
         FeedType("uptime", UptimeConfig, build, cadence_field="every"),
         FeedType("json", JSONConfig, build, cadence_field="every"),
+        FeedType("articles", ArticlesConfig, build, cadence_field="every"),
         FeedType("statuspage", StatuspageConfig, build, cadence_field="every"),
     ]
     if ai is not None:

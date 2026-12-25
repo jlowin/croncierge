@@ -1,57 +1,136 @@
 ---
-title: "AI page decisions"
-description: "Get a callback when the answer to a yes-or-no question changes on one approved web page."
+title: "AI page monitoring"
+description: "Ask a yes-or-no question about approved pages and hear when the answer changes."
 ---
 
-An `ai` feed reads one page on a schedule and asks a decision model a question about its text. The page text is the only evidence Croncierge sends. It doesn’t search the web or follow links. If a JSON field already answers your question, use a [JSON check](/catalog/web#compare-a-json-field) to compare it directly.
+To follow incident updates, use a [service incident feed](/catalog/incidents). For a specific field, try a [JSON check](/catalog/web#compare-a-json-field). Both work without a model.
+
+If the answer depends on how you interpret the text, your operator can enable either of these previews. You can [point a model at one page](#follow-an-answer) or [let it choose which approved pages to read](#ask-about-approved-pages).
 
 ## Follow an answer
 
-This example asks about package publishing on npm’s status page. It requires a server with the [optional Python integration](#enable-decisions-in-python). Check for `ai` in [`list_feed_types`](/reference/tools#list_feed_types).
+<Prompt description="Publishing packages on npm">
+Check https://status.npmjs.org/ every ten minutes. Let me know when npm reports an active incident affecting package publishing and when the incident clears.
+</Prompt>
 
-```json create_feed
-{
-  "name": "npm-publishing",
-  "type": "ai",
-  "config": {
-    "url": "https://status.npmjs.org/",
-    "question": "Is there an active incident affecting package publishing?",
-    "every": "10m"
+Croncierge reads the page you specify. It asks a decision model about the text on the first check and again when the text changes.
+
+The first definite answer stays quiet. After that, you’ll get the page link and the new answer whenever it changes. If the model is unsure, Croncierge keeps the last definite answer. Check the linked page to confirm the model’s interpretation.
+
+<Accordion title="MCP request and subscription">
+  On a server that offers `ai`, call [`create_feed`](/reference/tools#create_feed) with a question the page can answer on its own.
+
+  ```json create_feed
+  {
+    "name": "npm-publishing",
+    "type": "ai",
+    "config": {
+      "url": "https://status.npmjs.org/",
+      "question": "Is there an active incident affecting package publishing?",
+      "every": "10m"
+    }
   }
-}
-```
+  ```
 
-[Subscribe](/subscriptions) to `feed.event` with the feed name.
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
 
-```json feed.event
-{"feeds": ["npm-publishing"]}
-```
+  ```json feed.event
+  {"feeds": ["npm-publishing"]}
+  ```
 
-The first definite answer establishes the baseline. A change from “no” to “yes” sends `ai.matched`. A change back sends `ai.cleared`. The callback contains the page URL and `payload.matched`, a boolean. An uncertain answer leaves the last definite answer in place.
+  A change from “no” to “yes” sends `ai.matched`. A change back sends `ai.cleared`. Each callback contains the page URL and `payload.matched`, a boolean.
 
-Croncierge skips inference when the extracted text, question, model name, and threshold are unchanged since the last decision, even if that decision was uncertain. A failed model call retries on a later check.
+  Croncierge skips inference when the extracted text, question, model name, and threshold are unchanged since the last decision, even if that decision was uncertain. A failed model call retries on a later check.
+</Accordion>
+
+## Ask about approved pages
+
+<Prompt description="Publishing with provenance">
+Once an hour, check whether npm reports an active incident affecting package publishing with provenance. Let me know when that changes and include the source link.
+</Prompt>
+
+On December 11, 2026, npm [resolved a publishing delay](https://status.npmjs.org/incidents/mt54q6hdbt5g). The words “publish with provenance” remained on the [status page](https://status.npmjs.org/) for days afterward. Asking about **active** incidents helps distinguish current problems from past ones.
+
+With a `prompt` feed, a model chooses which approved pages to read and can request a second page before answering. It can’t search the web or open arbitrary links. Each check uses the model, even when the pages haven’t changed, and can incur charges.
+
+For a yes or no answer, the model must quote a page it read during that check. Croncierge verifies that the quote appears in the text. The model can still misinterpret it. The first supported answer stays quiet. Later changes give you the new answer and a link to the cited page.
+
+<Accordion title="MCP request and subscription">
+  Your operator must have approved npm’s status page. [`list_feed_types`](/reference/tools#list_feed_types) shows the approved page IDs under `prompt`. Only the question and check interval go in `config`. The default interval is one hour.
+
+  ```json create_feed
+  {
+    "name": "npm-provenance",
+    "type": "prompt",
+    "config": {
+      "question": "Does npm report an active incident affecting package publishing with provenance?",
+      "every": "1h"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+  ```json feed.event
+  {"feeds": ["npm-provenance"]}
+  ```
+
+  A change to “yes” sends `prompt.matched`. A change to “no” sends `prompt.cleared`. The payload contains `matched` and the cited URL in `source`. The quote stays out of the callback.
+
+  An unknown answer leaves the last supported answer in place. A missing or unmatched quote fails the check. Use [`get_feed`](/reference/tools#get_feed) to check for retries.
+</Accordion>
 
 ## Enable decisions in Python
 
-This preview requires a compatible Dagster AI `decide` API. Croncierge’s [integration test](https://github.com/jlowin/croncierge/blob/main/tests/test_web_feeds.py) passed with Dagster AI revision `e53b9d8`, Python 3.12, Dagster 1.13.33, and an offline decision adapter. A public package release and live inference providers remain unverified.
+Both previews require a compatible Dagster AI API. Tests used revision `e53b9d8` with [an offline decision adapter](https://github.com/jlowin/croncierge/blob/main/tests/test_web_feeds.py) and [a local model fixture](https://github.com/jlowin/croncierge/blob/main/tests/test_prompts.py). A public package release and live inference providers remain unverified.
 
-That revision requires Python below 3.14 and pins Dagster 1.13.33. Use a separate environment from the [Dagster sensor example](/dagster#try-it-locally), which uses 1.13.35. Ordinary web checks work without Dagster AI.
+That revision requires Python below 3.14 and pins Dagster 1.13.33. Use a separate environment from the [Dagster sensor example](/dagster#try-it-locally), which uses 1.13.35. The decision adapter test used Python 3.12.
 
-Supply a configured `dagster_ai.AI` instance with one `decision_model` and no fallbacks. Use a native decision model or a trusted custom `DecisionAdapter`. The CLI and provider credentials alone never enable this feed.
+Keep provider credentials on the server. External inference requires `allow_external=True` and can send the question and extracted page text to the provider. Only enable it if you can share those inputs and pay for checks started by any client of this server.
 
-```python
-from croncierge import Croncierge
-from croncierge.web_feeds import web_feed_types
+<Accordion title="One page with a decision model">
+  Supply a configured `dagster_ai.AI` instance with one `decision_model` and no fallbacks. Use a native decision model or a trusted custom `DecisionAdapter`. The CLI and provider credentials alone never enable this feed.
+
+  ```python
+  from croncierge import Croncierge
+  from croncierge.web_feeds import web_feed_types
 
 
-def make_server(ai):
-    types = web_feed_types(origins=["https://status.npmjs.org"], ai=ai)
-    return Croncierge("decisions.db", feed_types=types)
-```
+  def make_server(ai):
+      types = web_feed_types(origins=["https://status.npmjs.org"], ai=ai)
+      return Croncierge("decisions.db", feed_types=types)
+  ```
 
-Start the server with `make_server(ai).run(transport="http", host="127.0.0.1", port=8765)`. This also enables the three [web checks](/catalog/web) for the same origin. The default local scheduler works without a Dagster daemon. For [Dagster polling](/catalog/web#check-approved-websites-with-dagster), supply the same configuration to the sensor.
+  Start the server with `make_server(ai).run(transport="http", host="127.0.0.1", port=8765)`. This also enables [web checks](/catalog/web) and [article feeds](/catalog/articles) for the same origin. The default local scheduler works without a Dagster daemon. For [Dagster polling](/catalog/web#check-approved-websites-with-dagster), supply the same configuration to the sensor.
+</Accordion>
 
-External inference requires an explicit `allow_external=True` on the AI client. The provider then receives the question and extracted page text. Only enable this for sites and questions you’re prepared to share with that provider.
+<Accordion title="Approved pages with a multi-turn prompt">
+  Give `prompt_feed_type` one to eight exact public HTTPS URLs and a dedicated Dagster AI generator without fallbacks. Replace the illustrative model name with one your provider supports for tool calls and structured output.
+
+  ```python prompt_server.py
+  from dagster_ai import AI
+
+  from croncierge import Croncierge
+  from croncierge.prompts import prompt_feed_type
+
+  ai = AI(
+      generator="openai:gpt-4o",
+      allow_external=True,
+      timeout=30,
+      output_tokens=1024,
+  )
+  pages = {"npm": "https://status.npmjs.org/"}
+  feed_types = [prompt_feed_type(ai, pages=pages)]
+
+  if __name__ == "__main__":
+      server = Croncierge("prompts.db", feed_types=feed_types)
+      server.run(transport="http", host="127.0.0.1", port=8765)
+  ```
+
+  Each check calls `ai.prompt` with one read-only tool. It allows up to three model turns and two page reads. Set a timeout of at most 30 seconds per check and an output limit of at most 4,096 tokens per model request. Use provider spending controls to cap total costs.
+
+  For [Dagster polling](/dagster#run-optional-feeds), supply the same `feed_types` to the server and sensor.
+</Accordion>
 
 ## Choose the page
 

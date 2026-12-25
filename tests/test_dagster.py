@@ -109,7 +109,7 @@ async def test_mixed_intervals_backoff_and_cadence_edit(tmp_path, monkeypatch):
 
     async def read(self, cursor):
         calls.append(self.name)
-        if self.name == "openclaw":
+        if self.name == "fastmcp-github":
             httpx2.Response(
                 429,
                 request=httpx2.Request("GET", "https://example.com"),
@@ -121,21 +121,21 @@ async def test_mixed_intervals_backoff_and_cadence_edit(tmp_path, monkeypatch):
     sensor = adapter.feed_sensor(path)
     async with Client(server):
         for name, package, every in [
-            ("fast", "fastmcp", "10m"),
+            ("fastmcp-pypi", "fastmcp", "10m"),
             ("slow", "dagster", "3d"),
         ]:
             await server.create_feed(
                 name, type="pypi", config={"package": package, "every": every}
             )
         await server.create_feed(
-            "openclaw",
+            "fastmcp-github",
             type="github",
-            config={"repository": "openclaw/openclaw", "every": "30m"},
+            config={"repository": "PrefectHQ/fastmcp", "every": "30m"},
         )
-        await wait_due(store, "openclaw")
+        await wait_due(store, "fastmcp-github")
         assert await tick(sensor) == "3 due, 2 successful."
-        assert sorted(calls) == ["fast", "openclaw", "slow"]
-        check = (await server.get_feed("openclaw")).check
+        assert sorted(calls) == ["fastmcp-github", "fastmcp-pypi", "slow"]
+        check = (await server.get_feed("fastmcp-github")).check
         assert check and check.status == "retrying"
         assert await tick(sensor) == "0 due, 0 successful."
 
@@ -144,17 +144,17 @@ async def test_mixed_intervals_backoff_and_cadence_edit(tmp_path, monkeypatch):
                 f.name for f, _ in store.due_polls(time.time() + seconds, limit=100)
             }
 
-        assert names(1801) == {"fast"}
-        assert names(7201) == {"fast", "openclaw"}
-        assert names(3 * 86400 + 1) == {"fast", "openclaw", "slow"}
+        assert names(1801) == {"fastmcp-pypi"}
+        assert names(7201) == {"fastmcp-pypi", "fastmcp-github"}
+        assert names(3 * 86400 + 1) == {"fastmcp-pypi", "fastmcp-github", "slow"}
         await server.update_feed("slow", config={"every": "1m"})
         assert await wait_due(store, "slow", time.time() + 61) == "baseline"
-        await server.update_feed("fast", paused=True)
+        await server.update_feed("fastmcp-pypi", paused=True)
         assert names(601) == {"slow"}
-        await server.update_feed("fast", paused=False)
-        assert await wait_due(store, "fast", time.time() + 601) == "baseline"
+        await server.update_feed("fastmcp-pypi", paused=False)
+        assert await wait_due(store, "fastmcp-pypi", time.time() + 601) == "baseline"
         await server.delete_feed("slow")
-        assert names(601) == {"fast"}
+        assert names(601) == {"fastmcp-pypi"}
 
 
 async def test_pause_during_read_fences_worker_and_excludes_other_sensor(tmp_path):

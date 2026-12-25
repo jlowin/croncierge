@@ -79,3 +79,20 @@ In your Python package’s root directory, start the server with `uv run --no-pr
 On port `8766`, reuse `builds` if you already created it in `checks.db`. Otherwise, send the [wheel feed request](/feeds#offer-a-configurable-type). Wait for [`get_feed`](/reference/tools#get_feed) to show `check.status` as `ok` so the sensor has recorded the existing wheels. Start a listener with `uvx croncierge listen builds --url http://127.0.0.1:8766/mcp`. Once it’s ready, run `uv build --wheel` in another terminal. The next check reports the new build.
 
 For fixed Python feeds, supply matching polling instances through `feeds=` on both sides. The sensor runs `poll` outside the server, so use the supplied cursor to track progress.
+
+## Run optional feeds
+
+For [stock alerts](/catalog/stocks), [product prices](/catalog/prices), or [X posts](/catalog/x), use the same Python definitions on both sides. In the server example, add `scheduler="dagster"` to `Croncierge(...)`. In your code location, import the example’s `feed_types` and pass them to `feed_sensor`.
+
+For example, save this file beside `price_server.py`.
+
+```python price_checks.py
+from dagster import Definitions
+
+from croncierge.dagster import feed_sensor
+from price_server import feed_types
+
+defs = Definitions(sensors=[feed_sensor(feed_types=feed_types)])
+```
+
+Give both processes the same `PRODUCT_PRICES` path. Start the server first. In the [Dagster command](#try-it-locally), use `CRONCIERGE_DB="$PWD/prices.db"` and `-m price_checks`. The sensor reads prices while Croncierge handles subscriptions and delivery.

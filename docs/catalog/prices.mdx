@@ -1,0 +1,82 @@
+---
+title: "Product prices"
+description: "Get an alert when the price of an item in your operator’s catalog crosses a limit."
+---
+
+Once your operator has [connected a price source](#connect-a-price-source), replace `[product ID]` with the ID from that catalog.
+
+<Prompt description="Price drop">
+Let me know when the price of [product ID] drops below 50 USD. Include the new price.
+</Prompt>
+
+Croncierge checks every five minutes by default. The first price sets the starting point silently, even if it’s already below 50 USD. A drop from 50 to 49 triggers an alert. Further drops stay quiet until a check sees a price of 50 or more.
+
+A price can change and return to its original value between checks. Croncierge can only report prices the source supplies in the requested currency.
+
+<Accordion title="MCP request and subscription for the local test">
+  The [local test](#connect-a-price-source) below defines `item-1`. For a real alert, use the product ID from your catalog.
+
+  Use [`create_feed`](/reference/tools#create_feed) with one of `below` or `above`, a positive amount, and a three-letter currency code. The default currency is USD.
+
+  ```json create_feed
+  {
+    "name": "item-price",
+    "type": "price",
+    "config": {
+      "product": "item-1",
+      "currency": "USD",
+      "below": 50,
+      "every": "5m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+  ```json feed.event
+  {"feeds": ["item-price"]}
+  ```
+
+  A `price.below` or `price.above` event includes the product ID, price, currency, and threshold.
+</Accordion>
+
+## Connect a price source
+
+The operator supplies a reader that authorizes each product ID and returns its current price. This example reads a local JSON file maintained by the operator. Include only products every client of this server may follow.
+
+Set `PRODUCT_PRICES` to the absolute path of the file. For a local test, save this starting price in the file.
+
+```json
+{"item-1": {"price": 50, "currency": "USD"}}
+```
+
+Save this as `price_server.py`.
+
+```python price_server.py
+import asyncio
+import json
+import os
+from pathlib import Path
+
+from croncierge import Croncierge
+from croncierge.markets import ProductPrice, price_feed_type
+
+catalog = Path(os.environ["PRODUCT_PRICES"])
+
+
+async def read_price(product: str) -> ProductPrice:
+    text = await asyncio.to_thread(catalog.read_text, encoding="utf-8")
+    prices = json.loads(text)
+    return ProductPrice.model_validate(prices[product])
+
+
+feed_types = [price_feed_type(read_price)]
+
+if __name__ == "__main__":
+    server = Croncierge("prices.db", feed_types=feed_types)
+    server.run(transport="http", host="127.0.0.1", port=8765)
+```
+
+From the directory containing the script, run `uv run --no-project --with croncierge python price_server.py`. Create the example feed and subscribe. After the [first successful check](/catalog#check-a-feed), change the file’s price to `49`. The next check sends `price.below`.
+
+A missing product or currency mismatch fails the check and preserves the previous price comparison. For [Dagster polling](/dagster#run-optional-feeds), give the sensor access to the same file.

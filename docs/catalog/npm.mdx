@@ -1,46 +1,51 @@
 ---
 title: "npm releases"
-description: "Receive a callback when a public npm package publishes a new stable version."
+description: "Follow new versions of a public npm package, including packages with a scope."
 ---
-
-Croncierge checks the public npm registry every ten minutes by default. Supply the package name, including its scope if it has one. Both `typescript` and `@modelcontextprotocol/sdk` are valid names.
 
 ## Subscribe to a package
 
-<Prompt description="Ask your agent for minor releases">
-Use Croncierge to check @modelcontextprotocol/sdk on npm every 10 minutes. Subscribe to minor releases and show me each new version with its publication date and npm link.
+<Prompt description="MCP TypeScript SDK on npm">
+Let me know when @modelcontextprotocol/sdk releases a new version on npm. Include the version, publication date, and link.
 </Prompt>
 
-On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"npm/@modelcontextprotocol/sdk"}`. If a feed already checks that package at the interval you want, use its name in the subscription below.
+Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Use the package name you’d type after `npm install`. Keep the `@modelcontextprotocol/` prefix for this SDK. A package like `typescript` needs only its name.
 
-Otherwise call [`create_feed`](/reference/tools#create_feed). Keep the scope in `config.package` and choose a local feed name without the `@` sign.
+Croncierge checks npm every ten minutes by default. The first check records existing versions quietly. After that, you’ll hear about each new stable version. Moving the `latest` tag to an existing version won’t send an alert.
 
-```json create_feed
-{
-  "name": "mcp-sdk",
-  "type": "npm",
-  "config": {
-    "package": "@modelcontextprotocol/sdk",
-    "every": "10m"
-  }
-}
-```
-
-[Subscribe](/subscriptions) to `feed.event` by feed name. The `kinds` filter below selects minor releases. Omit it to include major and patch releases as well.
-
-```json feed.event
-{
-  "feeds": ["mcp-sdk"],
-  "kinds": ["minor"]
-}
-```
+To confirm that Croncierge found the package, ask your agent for [the last successful check](/catalog#check-a-feed) of the SDK on npm.
 
 ## Release details
 
-The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) records [version 1.1.0](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.1.0) on January 3, 2025. Its `kind` is `minor`, so it matches this subscription. The agent can read the date from `payload.published_at` and link directly to `payload.url`.
+The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) lists version 1.1.0 on January 3, 2025. A new feed skips past releases like this one.
+
+You can also ask to hear about major releases only.
+
+<Accordion title="MCP request and subscription">
+  Use [`create_feed`](/reference/tools#create_feed) with the full scoped package name. The local feed name must omit the `@` sign.
+
+  ```json create_feed
+  {
+    "name": "mcp-sdk",
+    "type": "npm",
+    "config": {
+      "package": "@modelcontextprotocol/sdk",
+      "every": "10m"
+    }
+  }
+  ```
+
+  [Subscribe](/subscriptions) to `feed.event` with these arguments. If you already have this feed, use its name and skip creation.
+
+  ```json feed.event
+  {"feeds": ["mcp-sdk"]}
+  ```
+
+  For major releases only, add `"kinds": ["major"]` to the subscription. Croncierge follows stable `X.Y.Z` versions, including older maintenance branches. It excludes prereleases and versions with build metadata.
+</Accordion>
 
 <Accordion title="Historical callback data">
-  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+  Here’s the `data` field of a [`feed.event` callback](/reference/event) for the historical example.
 
   ```json data
   {
@@ -56,5 +61,3 @@ The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) recor
   }
   ```
 </Accordion>
-
-The first successful check records existing versions quietly. Subsequent checks report each newly published `X.Y.Z` version, including releases on older maintenance branches. Prereleases and versions with build metadata are excluded. Moving a tag such as `latest` to an existing version doesn’t produce a new event.

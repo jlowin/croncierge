@@ -57,17 +57,28 @@ Reloading or closing the page leaves the worker running. Press Ctrl+C in the ter
 
 ## Add a feed
 
-Choose **Add feed** to watch any of the five [public feed types](/catalog) available on a default server. The viewer gets the settings from [`list_feed_types`](/reference/tools#list_feed_types). Use `--no-catalog` to hide this option.
+Choose **Add feed** to follow [FastMCP on PyPI](/catalog/pypi) in your browser. If you prefer to [ask your agent](/quickstart#connect-your-agent), you can skip the form.
 
-1. Choose **GitHub releases** and name the feed `openclaw-releases`.
-2. Enter `openclaw/openclaw` for **Repository** and `30m` for **Check every**.
-3. Choose **Create feed**. In **Activity**, expand **openclaw-releases created** to see the request, the receipt, and the push subscription’s cursor.
+1. Choose **PyPI releases** and name the feed `fastmcp-releases`.
+2. Enter `fastmcp` for **Package** and `10m` for **Check every**.
+3. Choose **Create feed**. Look for **Listening** and a **Checked** time next to `fastmcp-releases`.
 
-The first successful check records existing releases silently. When OpenClaw publishes a new release, expand its entry in **Activity** to see the tag in `event.data.payload.details.tag` and the link in `event.data.payload.url`. The viewer shows these events directly. Only the demo clocks send receipts to the separate review inbox.
+The first successful check records existing versions silently. In **Activity**, expand **fastmcp-releases created** to inspect the request and receipt. When FastMCP publishes a new stable version on PyPI, expand its entry in **Activity** to see `event.data.payload.version` and the PyPI link in `event.data.payload.url`. The viewer shows these events directly. Only the demo clocks send receipts to the separate review inbox.
 
-To try another source, enter a package name for PyPI or npm, choose a service for [incident updates](/catalog/incidents), or set **Minimum magnitude** for [earthquakes](/catalog/earthquakes). Each feed has its own check interval. The viewer can watch up to eight feeds at once.
+To follow FastMCP’s release notes too, add a **GitHub releases** feed named `fastmcp-github`. Enter `PrefectHQ/fastmcp` for **Repository** and `30m` for **Check every**. GitHub releases and PyPI uploads produce [separate callbacks](/catalog#configure-a-feed), even for the same version.
+
+You can also follow an npm package, choose a service for [incident updates](/catalog/incidents), set a minimum magnitude for [earthquakes](/catalog/earthquakes), or watch a [US rain forecast](/catalog/rain). The viewer can watch up to eight feeds at once. To hide **Add feed**, start the viewer with `--no-catalog`.
 
 **Keep events until deleted (inbox)** stores new events in Croncierge beyond the default 24 hours. Read them later with [`list_events`](/reference/tools#list_events). On the viewer’s temporary server, **Remove** deletes the feed and its history. Exiting the demo discards the temporary database, including inboxes.
+
+## Check a feed
+
+**Listening** means the viewer has subscribed to new events. **Checked** shows the time of the last successful check, even if nothing changed. Select the status beside a feed to refresh it. This reads the server’s latest result without making another request to the source.
+
+- **Waiting for first check** means the viewer hasn’t seen a result yet.
+- **Retrying** means the last check failed. Croncierge will try again.
+- **Disconnected** means the viewer has stopped receiving events. If you see **Feed changed**, the server’s settings for that feed no longer match the ones the viewer saved.
+- **Status unavailable** means the viewer couldn’t read the feed’s status from the server.
 
 ## Inspect an existing local server
 

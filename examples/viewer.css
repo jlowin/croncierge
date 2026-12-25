@@ -568,3 +568,18 @@ dd {
   flex-shrink: 0;
   padding: 7px 0;
 }
+#feedTargets.coordinates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+#watches .checkStatus {
+  display: block;
+  text-align: left;
+  font-weight: 450;
+  font-size: 13px;
+  padding: 4px 0;
+}
+#watches .checkStatus:hover {
+  text-decoration: underline;
+}

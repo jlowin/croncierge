@@ -1,41 +1,46 @@
 # External feeds
 
-A feed checks a source on its own schedule. You can check FastMCP on PyPI every ten minutes, Dagster on PyPI every three days, and OpenClaw on GitHub every half hour. One MCP subscription can follow all three.
+Ask an agent [connected to Croncierge](../docs/quickstart.mdx#connect-your-agent) to follow a package, repository, or service.
 
-| Source | Source ID | Default interval |
+> Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
+
+The first check skips existing versions. On later checks, Croncierge sends each new stable release to subscribers. You can [check when the feed last ran](../docs/catalog.mdx#check-a-feed) before the next release. To try it in a browser, choose [Add feed in the viewer](../docs/inspect.mdx#add-a-feed).
+
+| Source | Example | Default interval |
 | --- | --- | --- |
-| [PyPI releases](../docs/catalog/pypi.mdx) | `pypi/<package>` | 5 min |
-| [npm releases](../docs/catalog/npm.mdx) | `npm/<package>` | 10 min |
-| [GitHub releases](../docs/catalog/github.mdx) | `github/<owner>/<repo>` | 20 min |
-| [Service incidents](../docs/catalog/incidents.mdx) | `status/<service>` | 2 min |
-| [USGS earthquakes](../docs/catalog/earthquakes.mdx) | `earthquakes/<magnitude>` | 2 min |
-
-Supply a public project name such as `pypi/requests`, `npm/typescript`, or `github/psf/requests`. The short ID [`fastmcp`](fastmcp_releases/) also works for `pypi/fastmcp`. For USGS, choose a minimum magnitude from 0 through 10 in steps of 0.1, such as `earthquakes/2.5`. The default is `earthquakes/4.5`. For status pages, use one of the names below with the `status/` prefix.
+| [PyPI releases](../docs/catalog/pypi.mdx) | `fastmcp` | 5 min |
+| [npm releases](../docs/catalog/npm.mdx) | `@modelcontextprotocol/sdk` | 10 min |
+| [GitHub releases](../docs/catalog/github.mdx) | `PrefectHQ/fastmcp` | 20 min |
+| [Service incidents](../docs/catalog/incidents.mdx) | GitHub | 2 min |
+| [USGS earthquakes](../docs/catalog/earthquakes.mdx) | Magnitude 4.5 or higher | 2 min |
+| [Rain forecasts](../docs/catalog/rain.mdx) | At least a 50% chance of rain tomorrow in Seattle | 1 hour |
 
 **Service incidents** · `atlassian`, `claude`, `cloudflare`, `discord`, `docker`, `figma`, `github`, `hashicorp`, `netlify`, `npm`, `openai`, `python`, `reddit`, `render`, `supabase`, `vercel`
 
-Operators can also enable [web checks](../docs/catalog/web.mdx) for specific HTTPS origins. These feeds follow HTTP status changes, JSON field values, and additional Statuspage sites. [AI page decisions](../docs/catalog/decisions.mdx) require a separate Python configuration.
+Operators can also enable [article feeds](../docs/catalog/articles.mdx) and [web checks](../docs/catalog/web.mdx) for specific HTTPS origins. [AI page monitoring](../docs/catalog/decisions.mdx) requires a configured model and approved sources. Operators can connect sources for [stock alerts](../docs/catalog/stocks.mdx), [product prices](../docs/catalog/prices.mdx), and [X posts](../docs/catalog/x.mdx) separately.
 
 ## Start a feed
 
-Use [Add feed in the viewer](../docs/inspect.mdx#add-a-feed) to try these sources in a browser. Over MCP, set `type` to `pypi`, `npm`, `github`, `incidents`, or `earthquake`. For example, `incidents` takes `{"service":"github"}` and `earthquake` takes `{"min_magnitude":2.5}` in `config`.
-
-Call [`list_catalog`](../docs/reference/tools.mdx#list_catalog) with a source ID to find feeds already checking it. Reuse a feed with the interval you want or call [`create_feed`](../docs/reference/tools.mdx#create_feed) to create one.
+If you’re using an MCP client directly, this [`create_feed`](../docs/reference/tools.mdx#create_feed) request checks FastMCP on PyPI every ten minutes.
 
 ```json
 {
-  "name": "openclaw-releases",
-  "type": "github",
+  "name": "fastmcp-releases",
+  "type": "pypi",
   "config": {
-    "repository": "openclaw/openclaw",
-    "every": "30m"
+    "package": "fastmcp",
+    "every": "10m"
   }
 }
 ```
 
-Subscribe to `feed.event` with `{"feeds":["openclaw-releases"]}`. The first successful check records existing releases. Subsequent checks report new ones. Set `every` to a whole number of minutes, hours, or days from `1m` through `365d`. [See more examples](../docs/catalog.mdx).
+Subscribe to `feed.event` with `{"feeds":["fastmcp-releases"]}`. The first successful check records existing versions. Later checks report new stable versions. Set `every` to a whole number of minutes, hours, or days from `1m` through `365d`.
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/), you can also browse source examples without contacting them and select feeds at startup.
+To follow [FastMCP on GitHub](../docs/catalog.mdx#configure-a-feed) too, create a `github` feed named `fastmcp-github` with `{"repository":"PrefectHQ/fastmcp","every":"30m"}` in `config`. A PyPI upload and a GitHub release can each send a callback for the same version.
+
+## Choose feeds at startup
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), you can browse source examples and start the server with selected feeds at their default intervals. For example, `pypi/fastmcp` and its short form [`fastmcp`](fastmcp_releases/) both refer to the FastMCP package. Use `status/github` for service incidents or `earthquakes/2.5` to set a minimum magnitude of 2.5.
 
 ```bash
 uvx croncierge feeds
