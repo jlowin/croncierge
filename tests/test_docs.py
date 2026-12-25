@@ -8,10 +8,10 @@ import shlex
 import sys
 from collections import Counter
 from contextlib import AsyncExitStack, aclosing, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from textwrap import dedent
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
@@ -32,20 +32,18 @@ from croncierge import (
     catalog,
     create_server,
     get_feed,
+    npm,
+    releases,
 )
 from croncierge._http import PublicFeed
+from croncierge.broker import Broker
 from croncierge.definitions import Definition
 from croncierge.events import producer_event
 from croncierge.sqlite import SQLiteStore
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-CATALOG_FAMILIES = (
-    ("pypi", "pypi", "pypi.release"),
-    ("github", "github", "github.release"),
-    ("incidents", "status", "status.incident"),
-    ("earthquakes", "earthquakes", "usgs.earthquake"),
-)
+CATALOG_FAMILIES = ("pypi", "npm", "github", "incidents", "earthquakes")
 
 
 def blocks(path, language):
@@ -216,89 +214,115 @@ def test_documented_event_matches_the_documented_request(tmp_path):
     assert event.data == actual.data.model_dump(mode="json")
 
 
-def test_public_catalog_lists_exactly_the_builtin_ids():
+def test_docs_list_the_fixed_incident_services():
+    snippet = "snippets/catalog/incidents.mdx"
+    documented = re.findall(r"`([^`\n]+)`", (DOCS / snippet).read_text())
     readme = (ROOT / "feeds" / "README.md").read_text()
-    groups = {"GitHub": "github", "Service incidents": "status", "PyPI": "pypi"}
-    documented = [
-        identifier
-        for identifier in re.findall(r"^\| [^|]+\| `([^`<>]+)`", readme, re.MULTILINE)
-        if identifier in {"fastmcp", "earthquakes/4.5"}
+    [status_line] = [
+        line for line in readme.splitlines() if line.startswith("**Service incidents**")
     ]
-    for title, family in groups.items():
-        [line] = [
-            part for part in readme.splitlines() if part.startswith(f"**{title}**")
-        ]
-        documented.extend(f"{family}/{name}" for name in re.findall(r"`([^`]+)`", line))
-    assert len(documented) == len(set(documented))
-    assert set(documented) == {info.id for info in available_feeds()}
+    github_inventory = [
+        f"status/{name}" for name in re.findall(r"`([^`]+)`", status_line)
+    ]
+    expected = {info.id for info in available_feeds() if info.id.startswith("status/")}
+    assert Counter(documented) == Counter(expected)
+    assert Counter(github_inventory) == Counter(expected)
+    assert snippet in (DOCS / "catalog.mdx").read_text()
+    assert snippet in (DOCS / "catalog/incidents.mdx").read_text()
 
 
-def test_docs_catalog_directory_lists_each_builtin_once():
-    directory = (DOCS / "catalog.mdx").read_text()
-    declared = []
-    available = {info.id for info in available_feeds()}
-    for page, prefix, _ in CATALOG_FAMILIES:
-        snippet = f"snippets/catalog/{page}.mdx"
-        sources = re.findall(r"`([^`\n]+)`", (DOCS / snippet).read_text())
-        expected = {source for source in available if source.startswith(f"{prefix}/")}
-        if prefix == "pypi":
-            expected.add("fastmcp")
-        assert Counter(sources) == Counter(expected), snippet
-        declared.extend(sources)
-        assert snippet in directory
-        assert snippet in (DOCS / f"catalog/{page}.mdx").read_text()
-    assert Counter(declared) == Counter(available)
+async def test_earthquake_example_matches_the_public_threshold_schema(tmp_path):
+    examples = dict(arguments("catalog/earthquakes.mdx"))
+    request = examples["create_feed"]
+    assert request["type"] == "earthquake"
+    minimum = request["config"]["min_magnitude"]
+    assert minimum <= examples["data"]["payload"]["details"]["magnitude"]
+    async with Client(create_server(tmp_path / "earthquake-schema.db")) as client:
+        listing = await client.call_tool("list_feed_types", {})
+    [schema] = [
+        item["config_schema"]
+        for item in listing.structured_content["result"]
+        if item["type"] == request["type"]
+    ]
+    threshold = schema["properties"]["min_magnitude"]
+    assert threshold["type"] == "number"
+    assert threshold["minimum"] == 0
+    assert threshold["maximum"] == 10
+    assert threshold["multipleOf"] == 0.1
+    assert threshold["default"] == 4.5
 
 
-@pytest.mark.parametrize(("page", "prefix", "event_type"), CATALOG_FAMILIES)
+@pytest.fixture(scope="module")
+def catalog_snapshots():
+    # Compact projections of public API responses, with an earlier baseline.
+    return json.loads((ROOT / "tests/fixtures/catalog-examples.json").read_text())
+
+
+@pytest.mark.parametrize("page", CATALOG_FAMILIES)
 async def test_docs_catalog_family_examples_work_through_mcp(
-    tmp_path, monkeypatch, page, prefix, event_type
+    tmp_path, monkeypatch, catalog_snapshots, page
 ):
-    monkeypatch.setattr(PublicFeed, "read", AsyncMock(return_value=None))
     examples = dict(arguments(f"catalog/{page}.mdx"))
     request = examples["create_feed"]
     filters = examples[FEED_EVENT]
-    source_id = request["config"]["source"]
-    assert request["type"] == "catalog"
-    assert source_id.startswith(f"{prefix}/") or (
-        prefix == "pypi" and source_id == "fastmcp"
-    )
-    source = next(info for info in available_feeds() if info.id == source_id)
-    assert set(filters.get("kinds", ())) <= set(source.kinds)
-    async with Client(
-        create_server(tmp_path / "catalog.db"), extensions=[EventsClientExtension()]
-    ) as client:
-        result = await client.call_tool("create_feed", request)
-        details = result.structured_content
-        assert details is not None
-        assert details["config"]["source"] == source.id
-        assert set(details["events"]) == {event_type}
-        assert filters["feeds"] == [details["name"]]
-        assert filters.get("types", [event_type]) == [event_type]
-        assert (await poll_events_mcp(client, FEED_EVENT, filters)).events == []
+    sample = catalog_snapshots[page]
+    if page == "incidents":
+        assert request["type"] == "incidents"
+        assert request["config"]["service"] == "github"
+
+    def snapshot(http_request):
+        assert http_request.method == "GET"
+        assert str(http_request.url) == sample["url"]
+        last = http_request.headers.get("If-None-Match")
+        if last == '"updated"':
+            return httpx2.Response(304)
+        stage = "baseline" if last is None else "updated"
+        return httpx2.Response(200, headers={"ETag": f'"{stage}"'}, json=sample[stage])
+
+    def stub_client():
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(snapshot))
+
+    producer = Broker.producer
+
+    def fast_producer(self, definition):
+        source = producer(self, definition)
+        return replace(source, every=0.05) if isinstance(source, PublicFeed) else source
+
+    monkeypatch.setattr(catalog, "_client", stub_client)
+    monkeypatch.setattr(npm, "_client", stub_client)
+    monkeypatch.setattr(releases, "_client", stub_client)
+    monkeypatch.setattr(Broker, "producer", fast_producer)
+    async with (
+        Client(
+            create_server(tmp_path / "catalog.db"), extensions=[EventsClientExtension()]
+        ) as client,
+        asyncio.timeout(10),
+        AsyncExitStack() as stack,
+        asyncio.TaskGroup() as tasks,
+    ):
+        incoming, cursor = await next_push(client, FEED_EVENT, filters, stack, tasks)
+        receipt = (await client.call_tool("create_feed", request)).structured_content
+        assert receipt["config"] == request["config"]
+        assert examples["data"]["type"] in receipt["events"]
+        event = await incoming
+        assert event.data == examples["data"]
+        replay = await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
+        assert replay.events == [event]
 
 
-async def test_documented_catalog_event_matches_a_parsed_github_release(monkeypatch):
+async def test_documented_catalog_event_matches_a_parsed_github_release(
+    monkeypatch, catalog_snapshots
+):
     documented = EventOccurrence.model_validate(
         dict(arguments("reference/event.mdx"))["github.release"]
     )
     source = get_feed("github/astral-sh/uv")
-    release = {
-        "id": 487145169,
-        "tag_name": "0.14.0",
-        "name": "0.14.0",
-        "draft": False,
-        "prerelease": False,
-        "published_at": "2026-12-17T22:59:47Z",
-    }
-    responses = iter(([], [release]))
+    sample = catalog_snapshots["github"]
+    responses = iter((sample["baseline"], sample["updated"]))
 
     def snapshot(request):
         assert request.method == "GET"
-        assert (
-            str(request.url)
-            == "https://api.github.com/repos/astral-sh/uv/releases?per_page=15"
-        )
+        assert str(request.url) == sample["url"]
         return httpx2.Response(200, json=next(responses))
 
     monkeypatch.setattr(

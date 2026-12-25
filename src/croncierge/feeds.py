@@ -39,7 +39,10 @@ class FeedUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    feed: Topic
+    # This is the upstream ID. The local routing name in FeedEvent stays a Topic.
+    feed: str = Field(
+        min_length=1, max_length=205, pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$"
+    )
     kind: Topic
     title: str = Field(min_length=1, max_length=1024)
     url: str = Field(pattern=r"^https://", max_length=2048)
@@ -209,6 +212,10 @@ class _Source(FeedActions, ABC):
     def event_models(self) -> Mapping[str, type[BaseModel]]:
         return self.events if self.events is not None else {self.name: Message}
 
+    @property
+    def source_id(self) -> str:
+        return self.name
+
     def named_event(self, item: BaseModel | NamedEvent) -> NamedEvent:
         """Single-event feeds can return their payload directly."""
         models = self.event_models
@@ -220,7 +227,10 @@ class _Source(FeedActions, ABC):
             raise ValueError(f"Feed {self.name} must return a NamedEvent.")
         if models.get(event.name) is not type(event.payload):
             raise ValueError(f"Invalid event in feed {self.name}.")
-        if isinstance(event.payload, FeedUpdate) and event.payload.feed != self.name:
+        if (
+            isinstance(event.payload, FeedUpdate)
+            and event.payload.feed != self.source_id
+        ):
             raise ValueError(f"Invalid source for feed {self.name}.")
         return event
 

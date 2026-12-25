@@ -3,28 +3,29 @@ title: "PyPI releases"
 description: "Receive a version number and PyPI link when a package publishes a new stable release."
 ---
 
-import Packages from '/snippets/catalog/pypi.mdx'
-
-Croncierge checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes. The first successful check records existing versions. After that, each new stable version produces one event, even when the project uploads dozens of wheels.
+Croncierge checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes by default. The first successful check records existing versions. After that, each new stable version produces one event, even when the project uploads dozens of wheels.
 
 ## Packages
 
-Use any of these source IDs in `config.source`. FastMCP has the short ID `fastmcp`. The other packages use the prefix `pypi/`.
-
-<Packages />
+Use the name of any public PyPI project. Each feed has its own [check interval](/catalog#change-the-interval). For example, `{"package":"fastmcp","every":"10m"}` checks FastMCP every ten minutes. Another feed with `{"package":"dagster","every":"3d"}` checks Dagster every three days.
 
 ## Subscribe to a package
 
-On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the package. For FastMCP, pass `{"query":"fastmcp"}`. If the result includes a feed name, use it in the subscription below.
+<Prompt description="Ask your agent to skip patch releases">
+Use Croncierge to check FastMCP on PyPI every 10 minutes. Subscribe to major and minor releases and give me the version number and PyPI link for each one.
+</Prompt>
 
-If `feed` is null, call [`create_feed`](/reference/tools#create_feed) with the package’s source ID in `config.source`. This example names the FastMCP feed `releases`.
+On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"pypi/fastmcp"}`. The short ID `fastmcp` refers to the same source. If a feed already checks it every ten minutes, use that feed’s name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed) with the package name in `config.package`. This example names the FastMCP feed `releases`.
 
 ```json create_feed
 {
   "name": "releases",
-  "type": "catalog",
+  "type": "pypi",
   "config": {
-    "source": "fastmcp"
+    "package": "fastmcp",
+    "every": "10m"
   }
 }
 ```
@@ -47,8 +48,26 @@ uvx croncierge listen releases \
 
 ## Release details
 
-The [callback](/reference/event) has `data.type` set to `pypi.release`. Its `data.payload` contains `project`, `version`, `kind`, `url`, and `published_at`, the upload time of the earliest eligible file for that version.
+[FastMCP 4.2.0](https://pypi.org/project/fastmcp/4.2.0/) matches this subscription because its `kind` is `minor`. The agent can build that link from `payload.project`, `payload.version`, and `payload.url`. The `published_at` field gives the upload time of the first eligible file for the version.
 
-The feed classifies a stable `X.Y.Z` version by its number. A nonzero patch number means `patch`. Otherwise a nonzero minor number means `minor`, and a version ending in `.0.0` means `major`. A new patch on an older maintenance branch still counts as a new release.
+<Accordion title="Historical callback data">
+  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
 
-Croncierge looks for wheels (`.whl`) and source archives (`.tar.gz`). It skips yanked files, prereleases, and versions outside the stable three-part format. Caching on PyPI can delay detection.
+  ```json data
+  {
+    "feed": "releases",
+    "type": "pypi.release",
+    "payload": {
+      "version": "4.2.0",
+      "kind": "minor",
+      "url": "https://pypi.org/project/fastmcp/4.2.0/",
+      "published_at": "2026-11-13T17:08:59.309285Z",
+      "project": "fastmcp"
+    }
+  }
+  ```
+</Accordion>
+
+Stable versions can have any number of release components. A nonzero number in the third position or later means `patch`. Otherwise a nonzero second number means `minor`. All other releases count as `major`. A new patch on an older maintenance branch still counts as a new release.
+
+Croncierge looks for wheels (`.whl`) and source archives (`.tar.gz`). It skips yanked files, prereleases, development releases, post-releases, and versions with local labels. Caching on PyPI can delay detection.

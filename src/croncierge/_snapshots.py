@@ -130,7 +130,7 @@ def incidents(feed: str, origin: str, body: bytes) -> dict[str, FeedUpdate]:
 
 class _Properties(BaseModel):
     time: int = Field(strict=True, ge=0, lt=253402300800000)
-    mag: float = Field(allow_inf_nan=False)
+    mag: float | None = Field(allow_inf_nan=False, strict=True)
     place: str | None
 
 
@@ -150,7 +150,9 @@ class _Report(BaseModel):
     features: list[_Quake]
 
 
-def earthquakes(feed: str, body: bytes) -> tuple[int, dict[str, FeedUpdate]]:
+def earthquakes(
+    feed: str, body: bytes, min_magnitude: float
+) -> tuple[int, dict[str, FeedUpdate]]:
     report = _Report.model_validate_json(body)
     if report.metadata.count != len(report.features):
         raise ValueError("Incomplete USGS earthquake report.")
@@ -164,5 +166,5 @@ def earthquakes(feed: str, body: bytes) -> tuple[int, dict[str, FeedUpdate]]:
             details={"magnitude": props.mag, "place": props.place, "id": quake.id},
         )
         for quake in report.features
-        if (props := quake.properties).mag >= 4.5
+        if (props := quake.properties).mag is not None and props.mag >= min_magnitude
     }

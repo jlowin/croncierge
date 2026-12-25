@@ -1,15 +1,17 @@
 ---
 title: "Inspect a callback"
-description: "Watch the caller exit, inspect the event a worker receives, and find the copy saved by a second MCP server."
+description: "Trace a scheduled callback across two MCP servers or add a public feed and inspect the changes it reports."
 ---
 
-The event viewer starts two local MCP servers and a worker to trace a callback from scheduling through delivery. It requires Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) and runs without an AI model or API key.
+The event viewer starts two local MCP servers and a worker to trace a callback from scheduling through delivery. It runs without an AI model or API key. The viewer is a development tool available only in a source checkout. Use Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) to start it.
 
 ```bash
 git clone https://github.com/jlowin/croncierge.git
 cd croncierge
 uv run --locked croncierge dev demo
 ```
+
+Try a scheduled callback to see a result in seconds, or [add a feed](#add-a-feed) to watch a public source. The viewer makes no external checks until you create a feed.
 
 ## Watch the handoff
 
@@ -53,6 +55,20 @@ Reloading or closing the page leaves the worker running. Press Ctrl+C in the ter
   The viewer accepts 2 to 120 seconds. If the caller takes longer to exit than the delay, the viewer reports a failed handoff. A longer `--delay` gives the caller more time to exit before delivery.
 </Accordion>
 
+## Add a feed
+
+Choose **Add feed** to watch any of the five [public feed types](/catalog) available on a default server. The viewer gets the settings from [`list_feed_types`](/reference/tools#list_feed_types). Use `--no-catalog` to hide this option.
+
+1. Choose **GitHub releases** and name the feed `openclaw-releases`.
+2. Enter `openclaw/openclaw` for **Repository** and `30m` for **Check every**.
+3. Choose **Create feed**. In **Activity**, expand **openclaw-releases created** to see the request, the receipt, and the push subscription’s cursor.
+
+The first successful check records existing releases silently. When OpenClaw publishes a new release, expand its entry in **Activity** to see the tag in `event.data.payload.details.tag` and the link in `event.data.payload.url`. The viewer shows these events directly. Only the demo clocks send receipts to the separate review inbox.
+
+To try another source, enter a package name for PyPI or npm, choose a service for [incident updates](/catalog/incidents), or set **Minimum magnitude** for [earthquakes](/catalog/earthquakes). Each feed has its own check interval. The viewer can watch up to eight feeds at once.
+
+**Keep events until deleted (inbox)** stores new events in Croncierge beyond the default 24 hours. Read them later with [`list_events`](/reference/tools#list_events). On the viewer’s temporary server, **Remove** deletes the feed and its history. Exiting the demo discards the temporary database, including inboxes.
+
 ## Inspect an existing local server
 
 To use the viewer with a [local HTTP server](/hosting) that is already running, pass its endpoint from the checkout.
@@ -61,7 +77,9 @@ To use the viewer with a [local HTTP server](/hosting) that is already running, 
 uv run --locked croncierge dev demo --url http://127.0.0.1:8765/mcp
 ```
 
-The viewer creates real schedules on that server. If the viewer is killed or the server is unreachable during shutdown, use `list_feeds` with `{"type":"clock"}` to check for clocks it may have left pending.
+With `--url`, **Add feed** creates a real feed on that server. **Stop listening** closes the viewer’s subscription. The server keeps checking and retaining events even after the viewer exits. Use [`update_feed`](/reference/tools#update_feed) to pause the feed or [`delete_feed`](/reference/tools#delete_feed) to remove it and its history.
+
+The viewer removes its own demo clocks on a normal shutdown. If the viewer is killed or the server is unreachable during shutdown, use `list_feeds` with `{"type":"clock"}` to check for clocks it may have left pending.
 
 ## Follow the event in the source
 

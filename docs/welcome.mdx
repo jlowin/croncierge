@@ -14,7 +14,7 @@ In the [quickstart](/quickstart), you can watch an eight-second alarm fire local
 
 Every callback comes from a **feed**, a named source of events. Agents use [MCP tools](/reference/tools) to create feeds and publish messages.
 
-An agent waiting for the next FastMCP release can set a [clock](/schedules) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](/catalog/pypi#subscribe-to-a-package), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+An agent waiting for the next FastMCP release can set a [clock](/schedules) for an hour from now with the note “Check PyPI.” Or it can set up a [FastMCP release feed](/catalog/pypi#subscribe-to-a-package) to check PyPI every ten minutes. When Croncierge detects a new stable release, the callback carries the version number and a link to the release.
 
 A [topic](/inboxes) is a feed that accepts messages. An agent can publish a request on one topic and [receive the reply](/subscriptions#receive-a-message) on another, even if the work takes hours.
 
@@ -41,10 +41,10 @@ For work that can wait longer, an [inbox](/inboxes) keeps each entry until someo
     Run the server and verify delivery of a scheduled callback.
   </Card>
   <Card title="Event viewer" icon="bell" href="/inspect">
-    Trace a callback through two local MCP servers.
+    Trace a callback through two local MCP servers or add a feed in your browser.
   </Card>
-  <Card title="All feeds" icon="rss" href="/catalog">
-    Browse software releases, service incidents, and earthquake reports.
+  <Card title="External feeds" icon="rss" href="/catalog">
+    Choose a source and set its check interval. Follow PyPI, npm, GitHub, status pages, or USGS reports.
   </Card>
   <Card title="Build a feed in Python" icon="code" href="/feeds">
     Implement a custom feed or forward events from another MCP server.

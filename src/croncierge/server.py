@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, Field, JsonValue
 
 from ._scheduling import CREATE_HELP, EVENT, INSTRUCTIONS, install_tools
 from .broker import Broker
-from .catalog import available_feeds, catalog_id
+from .catalog import available_feeds, catalog_id, resolve_source
 from .definitions import DEFAULT_RETENTION, Definition, FeedType, Producer, Retention
 from .events import FEED_EVENT, event_schema
 from .feeds import Clock, Feed, FeedActions, FeedCheck, MCPFeed
@@ -140,6 +140,8 @@ def _details(
     broker: Broker, feed: Definition, now: datetime, *, preview: bool = False
 ) -> FeedDetails:
     check = broker.checks.get((feed.id, feed.revision))
+    if broker.polls and not preview and broker.available(feed):
+        check = broker.polls.poll_status(feed) or check
     return FeedDetails(
         **_summary(broker, feed).model_dump(),
         config=feed.config,
@@ -188,10 +190,15 @@ def _declare(
         )
     else:
         key = catalog_id(feed)
+        installed: dict[str, JsonValue] = {}
+        if key and isinstance(feed, Feed):
+            installed["source"] = key
+            if feed.every != resolve_source(key).default_seconds:
+                installed["every_seconds"] = feed.every
         return Definition(
             name=name,
             type="installed",
-            config={"source": key} if key else {},
+            config=installed,
             inbox=feed.inbox,
             publishable=bool(feed.publishable),
             retention=feed.retention
@@ -227,6 +234,7 @@ class Croncierge(FastMCP):
         feeds: Sequence[Producer | Clock] = (),
         feed_types: Sequence[FeedType[Any]] = (),
         catalog: bool = True,
+        scheduler: Literal["local", "dagster"] = "local",
     ) -> None:
         if webhooks is not None and auth is None:
             raise ValueError("Webhooks require an authenticated server.")
@@ -237,13 +245,18 @@ class Croncierge(FastMCP):
                 database if database is not None else "~/.croncierge/schedules.db"
             )
         self._broker = Broker(
-            self, store, webhooks, feed_types=feed_types, catalog=catalog
+            self,
+            store,
+            webhooks,
+            feed_types=feed_types,
+            catalog=catalog,
+            scheduler=scheduler,
         )
         instructions = _FEED_INSTRUCTIONS
         if catalog:
             instructions += (
-                "\nUse list_catalog to find sources. If a source already has a feed, "
-                "subscribe to that feed name. Otherwise create a catalog feed first."
+                "\nUse list_feed_types for public source settings and list_catalog "
+                "for examples and configured feeds. Subscribe by local feed name."
             )
         super().__init__(
             "Croncierge",
@@ -357,39 +370,50 @@ class Croncierge(FastMCP):
         ]
 
     async def list_catalog(self, query: str = "") -> list[CatalogEntry]:
-        """Find public sources by ID, description or configured feed name.
-        Try "fastmcp", "status/github" or "earthquakes". No network requests.
-        If feed is set, use that name with get_feed and subscriptions. Otherwise
-        create_feed with type="catalog" and config={"source":"<source ID>"}.
+        """Browse public sources and configured instances offline. Try pypi/<package>,
+        npm/<package> or github/<owner>/<repo> for any public project. Examples are not exhaustive.
+        Use list_feed_types for configuration schemas and get_feed for subscriptions.
         The first successful check records existing items without announcing them."""
         if "catalog" not in self._broker.models:
             return []
-        feeds = await asyncio.to_thread(self._broker.store.list_feeds)
-        configured = {
-            f.config["source"]: f
-            for f in feeds
-            if f.type in {"catalog", "installed"}
-            and isinstance(f.config.get("source"), str)
-        }
-        query = query.strip().casefold()
+        query = query.strip()
+        examples = {info.id: resolve_source(info.id) for info in available_feeds()}
+        # Validate before lowercasing so non-ASCII lookalikes never become IDs.
+        try:
+            exact = resolve_source(query)
+        except ValueError:
+            exact = None
+        if exact:
+            examples[exact.key] = exact
+        candidates = []
+        for feed in await asyncio.to_thread(self._broker.store.list_feeds):
+            try:
+                public = feed.public_source
+            except ValueError:
+                # An invalid saved target must not hide other configured sources.
+                continue
+            if public:
+                source, seconds = public
+                examples.pop(source.key, None)
+                candidates.append((source, seconds, feed))
+        candidates.extend((src, src.default_seconds, None) for src in examples.values())
         entries = []
-        for info in available_feeds():
-            current = configured.get(info.id)
+        for source, seconds, current in candidates:
             name = current.name if current else None
-            if query and not any(
-                query in value.casefold()
-                for value in (info.id, info.description, name or "")
+            if exact:
+                if source.key != exact.key:
+                    continue
+            elif query and not any(
+                query.casefold() in value.casefold()
+                for value in (source.id, source.description, name or "")
             ):
                 continue
-            installed = self._broker.installed.get(name) if name else None
             entries.append(
                 CatalogEntry(
-                    source=info.id,
-                    description=info.description,
-                    every_seconds=installed.every
-                    if isinstance(installed, Feed)
-                    else info.every_seconds,
-                    kinds=info.kinds,
+                    source=source.id,
+                    description=source.description,
+                    every_seconds=seconds,
+                    kinds=source.kinds,
                     feed=name,
                     status=_summary(self._broker, current).status if current else None,
                 )
@@ -433,14 +457,18 @@ class Croncierge(FastMCP):
         with config={"when":"in 20m","note":"Review results"}, "every 5m", an ISO
         datetime or five-field cron. Cron and local times require an IANA timezone.
         Recurring clocks accept start and until as times or delays. For an aggregate
-        supply config={"sources":["a","b"]} with existing feed names. For catalog
-        use config={"source":"fastmcp"}. Subscribe by feed name, not source ID.
+        supply config={"sources":["a","b"]} with existing feed names. See list_feed_types
+        for available schemas, e.g. pypi {"package":"fastmcp","every":"10m"},
+        github {"repository":"openclaw/openclaw","every":"30m"} or catalog
+        {"source":"status/github"}. Subscribe by feed name, not source ID.
         Retention defaults to 24h (s, m, h, d). Set inbox=true instead to keep
         events until deletion. preview=true validates without saving or starting.
         All settings are shared. Never include credentials. Subscribe separately."""
         now = datetime.now(UTC)
+        custom = self._broker.custom.get(type)
         feed = Definition.create(
             models=self._broker.models,
+            cadence_field=custom.cadence_field if custom else None,
             publishable=self._broker.accepts_messages(type),
             name=name,
             type=type,

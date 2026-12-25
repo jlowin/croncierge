@@ -10,13 +10,15 @@ The examples show MCP tool arguments. In FastMCP, call `await client.call_tool(n
 
 ## list_catalog
 
-Search the [catalog](/catalog) without contacting any upstream service. Omit `query` to browse all sources. The search matches part of a source ID, description or configured feed name, ignoring case.
+Look up a public source and the feeds that check it. Omit `query` to browse configured feeds, example projects, and the supported status pages and an example USGS threshold.
+
+An exact source ID such as `pypi/requests`, `npm/@modelcontextprotocol/sdk`, or `github/openclaw/openclaw` works even for a project outside the examples. The lookup checks the ID’s format locally. It makes no network requests, so the first successful check confirms that Croncierge can read the source. Other queries match part of a source ID, description, or feed name, ignoring case.
 
 ```json list_catalog
 {"query": "fastmcp"}
 ```
 
-Each result gives the source ID, description, check interval in seconds, and event kinds. When `feed` is set, use that name with [get_feed](#get_feed) and check its `status`. When `feed` is null, use `source` in a new catalog feed’s configuration. Servers started with `--no-catalog` omit this tool.
+Each result gives the source ID, description, `every_seconds`, and event kinds. A source can have several feeds with different intervals. Choose a `feed` by its interval and check its `status` with [get_feed](#get_feed). A null `feed` means the source is unconfigured and `every_seconds` shows the default. Servers started with `--no-catalog` omit this tool.
 
 ## list_feed_types
 
@@ -31,7 +33,22 @@ Find out which types you can create. Each entry describes its configuration sche
 | `topic` | A call to [publish](#publish) | None. Omit `type` to use this default. |
 | `clock` | A [deadline](/schedules) passes | `when`, optionally `timezone`, `start`, `until`, `note` and `context` |
 | `aggregate` | An event arrives on any of its inputs | `sources`, a list of 1–64 distinct feed names |
-| `catalog` | A [built-in source](/catalog) detects a change | `source`, one of the IDs in the schema |
+| `pypi` | A stable [PyPI release](/catalog/pypi) | `package`, optional `every` (default `5m`) |
+| `npm` | A stable [npm release](/catalog/npm) | `package`, optional `every` (default `10m`) |
+| `github` | A published [GitHub release](/catalog/github) | `repository` as `owner/repo`, optional `every` (default `20m`) |
+| `incidents` | A [service incident update](/catalog/incidents) | `service` such as `github`, optional `every` (default `2m`) |
+| `earthquake` | A [USGS report](/catalog/earthquakes) at or above the minimum | Optional `min_magnitude` (default `4.5`) and `every` (default `2m`) |
+
+For compatibility, `type: "catalog"` accepts a source ID in `config.source`, such as `pypi/fastmcp`, `status/github`, or `earthquakes/2.5`. It shares the corresponding type’s default interval. Both forms identify the same source, so check [`list_catalog`](#list_catalog) for an existing feed before creating one.
+
+Operators can also enable [web checks](/catalog/web) on approved origins. Each accepts a `url` and an optional `every` (default `5m`).
+
+| Type | Additional settings | Event types |
+| --- | --- | --- |
+| [`uptime`](/catalog/web#check-an-http-status) | Optional `expect`, default `200` | `uptime.down`, `uptime.up` |
+| [`json`](/catalog/web#compare-a-json-field) | `path`, `equals` | `json.matched`, `json.cleared` |
+| [`statuspage`](/catalog/web#add-a-statuspage-site) | Use the origin alone for `url` | `status.incident` |
+| [`ai`](/catalog/decisions) | `question`, requires an operator-supplied decision model | `ai.matched`, `ai.cleared` |
 
 Operators can disable the catalog or supply additional types. A feed attached in Python can also appear as `installed` in listings. Only the operator can supply its code.
 
@@ -53,6 +70,7 @@ Create a clock that fires once, one minute from the server’s current time.
 
 - `name` accepts 1–96 ASCII letters, digits and underscores. After the first character, you can also use `.`, `/` and `-`. Names are case sensitive. A duplicate name fails.
 - `config` holds settings specific to the type. For example, `{"sources":["review","reviews"]}` collects future events from two existing feeds. Each source keeps its own history.
+- For [external feeds](/catalog), `config.every` accepts one positive whole number of minutes, hours, or days from `1m` through `365d`. For sources in the catalog, each distinct interval can have one feed.
 - `retention` defaults to `24h`. Use a positive whole number followed by `s`, `m`, `h` or `d`, up to 366 days.
 - Set `inbox` to `true` and omit `retention` to keep entries until you delete them or the feed.
 - Set `preview` to `true` to validate the request and preview up to three deadlines without saving or starting the feed. Relative delays are recalculated when you create it.
@@ -81,7 +99,7 @@ Inspect a single feed, including the [payload schemas](/reference/event) and the
 {"name": "review"}
 ```
 
-For a running polling feed, `check.status` is `pending` during its first check, `ok` after success, or `retrying` after failure. `check.last_success_at` is null until a check succeeds. A successful check can produce zero events. This diagnostic resets when the producer restarts. Its saved position persists.
+For a running polling feed, `check.status` is `pending` during its first check, `ok` after success, or `retrying` after failure. `check.last_success_at` is null until a check succeeds. A successful check can produce zero events. The local scheduler normally resets this diagnostic when a producer restarts. The [Dagster sensor](/dagster) saves check status in SQLite. Both keep the feed’s checkpoint.
 
 ## update_feed
 
@@ -91,7 +109,7 @@ Pause a feed. Send `paused: false` to resume it.
 {"name": "review", "paused": true}
 ```
 
-- `config` patches the supplied fields. Changing a clock’s timing rule recalculates its deadlines. Replacing an aggregate’s `sources` affects future arrivals. A changed source configuration starts a new checkpoint.
+- `config` patches the supplied fields. Changing a clock’s timing rule recalculates its deadlines. Replacing an aggregate’s `sources` affects future arrivals. Changing the interval of a built-in feed preserves its checkpoint. [Custom feed types](/feeds#offer-a-configurable-type) can opt in with `cadence_field`. Switching to another source starts a new one.
 - `snooze_until` delays the next clock firing to a future time or delay and resumes a paused clock. It must fall at or after the next deadline and within any end time.
 - `retention` changes the expiry of future entries on a regular feed. Inbox mode is fixed at creation.
 

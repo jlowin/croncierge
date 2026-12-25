@@ -15,7 +15,13 @@ uvx croncierge
 
 The default Streamable HTTP endpoint is `http://127.0.0.1:8765/mcp`.
 
-Run `uvx croncierge feeds` to [browse built-in feeds](/catalog). Pass `--feed` once per source when starting the server, for example `--feed fastmcp --feed status/github`. A fresh server makes no upstream requests until a client creates a catalog feed. To restrict sources to those selected with `--feed`, add `--no-catalog`.
+Run `uvx croncierge feeds` to see [external feed examples](/catalog) and supported status pages. Pass `--feed` once per source at startup, for example `--feed pypi/requests --feed status/github`. These feeds use the source’s default interval.
+
+On a fresh server with no startup feeds, checks begin when a client creates a feed. Clients can choose public packages, repositories, and [check intervals](/catalog#change-the-interval). Add `--no-catalog` to disable client-created catalog feeds. Sources selected with `--feed` still run.
+
+To allow [web checks](/catalog/web#allow-a-site), pass `--allow-feed-origin` for each public HTTPS origin you trust clients to check. This option works independently of `--no-catalog`.
+
+Croncierge runs periodic checks in the server by default (`--scheduler local`). If you already run Dagster on this machine, you can [move those checks to a sensor](/dagster).
 
 If a host can see the tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
 
@@ -27,7 +33,7 @@ The default database is `~/.croncierge/schedules.db`. Choose another location wi
 uvx croncierge --db ./data/releases.db --port 8765
 ```
 
-Run one process per database. Croncierge holds a lock beside the database while the timer runs. A second process using the same file fails at startup. The operating system releases the lock when the process exits. Leave the `.lock` file in place.
+Run one Croncierge server per database. Croncierge holds a lock beside the database while the timer runs. A second server using the same file fails at startup. The operating system releases the lock when the process exits. Leave the `.lock` file in place.
 
 The process holds the live push connections and a timer that wakes when an earlier deadline is added. A service manager can restart it using the same command. Use a persistent machine or container for this deployment. A platform that stops the process between requests can miss callbacks.
 

@@ -56,9 +56,13 @@
               <button type="button" id="stop">Stop</button>
             </div>
           </form>
-          <button id="inspect" disabled>
-            View schedules <span class="chevron" aria-hidden="true"></span>
-          </button>
+          <div class="actions">
+            <button id="inspect" disabled>
+              View schedules <span class="chevron" aria-hidden="true"></span>
+            </button>
+            <button id="addFeed" hidden disabled>Add feed <span aria-hidden="true">+</span></button>
+          </div>
+          <div id="watches"></div>
           <p id="notice" role="alert"></p>
         </aside>
 
@@ -77,6 +81,25 @@
           </footer>
         </section>
       </article>
+
+      <dialog id="feedDialog" aria-labelledby="feedTitle">
+        <div class="line">
+          <h2 id="feedTitle">Add feed</h2>
+          <button id="closeFeed" aria-label="Close feed form">×</button>
+        </div>
+        <form id="feedForm">
+          <label>Feed type<select id="feedType"></select></label>
+          <label>Feed name<input id="feedName" placeholder="my-watch" required maxlength="96" autocomplete="off" /></label>
+          <label><span id="targetLabel"></span><span id="feedTarget"></span></label>
+          <p id="targetHint"></p>
+          <label>Check every<input id="feedEvery" aria-describedby="intervalHint" /></label>
+          <p id="intervalHint"></p>
+          <label class="keep"><input type="checkbox" id="feedInbox" /> Keep events until deleted (inbox)</label>
+          <p id="feedScope"></p>
+          <p id="feedError" role="alert"></p>
+          <button class="primary" type="submit">Create feed</button>
+        </form>
+      </dialog>
 
       <dialog id="agenda" aria-labelledby="agendaTitle">
         <div class="line">

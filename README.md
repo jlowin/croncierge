@@ -52,13 +52,13 @@ The [CLI listener](docs/subscriptions.mdx#listen-from-a-terminal) opens a subscr
 uvx croncierge listen reviews --once
 ```
 
-The [event viewer](docs/inspect.mdx) in the source checkout traces a callback across two MCP servers without an AI model or API key.
+The [event viewer](docs/inspect.mdx) runs from a source checkout and traces a callback across two MCP servers without an AI model or API key. Choose **Add feed** to [watch a public source](docs/inspect.mdx#add-a-feed) on a temporary server. If you connect the viewer to your own server with `--url`, the feeds you add keep running after the viewer exits.
 
 ## MCP Events
 
 Croncierge is an open-source event broker built with [FastMCP](https://gofastmcp.com/docs/servers/events). Each callback comes from a **feed**, a named source of events. Agents use [MCP tools](docs/reference/tools.mdx) to create feeds and publish messages. Their hosts [subscribe](docs/subscriptions.mdx) to the events they want to receive.
 
-An agent waiting for the next FastMCP release can set a [clock](docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](docs/catalog/pypi.mdx#subscribe-to-a-package), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+An agent waiting for the next FastMCP release can set a [clock](docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can set up a [FastMCP release feed](docs/catalog/pypi.mdx#subscribe-to-a-package) to check PyPI every ten minutes. When Croncierge detects a new stable release, the callback carries the version number and a link to the release.
 
 Both callbacks arrive as [`feed.event`](docs/reference/event.mdx), so a single subscription can cover a mix of clocks, messages, and external feeds. The [Python API](docs/feeds.mdx) lets developers add new sources or forward events from another MCP server.
 

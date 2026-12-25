@@ -19,9 +19,18 @@ from pydantic import (
     model_validator,
 )
 
-from .catalog import available_feeds, get_feed
+from .catalog import (
+    STATUS_SERVICES,
+    Interval,
+    Package,
+    Repository,
+    Source,
+    interval_seconds,
+    resolve_source,
+)
 from .feeds import Feed, MCPFeed
 from .models import Context, Note, Schedule, Topic
+from .npm import NpmPackage
 
 Producer = Feed | MCPFeed
 Settings = TypeVar("Settings", bound=BaseModel)
@@ -65,24 +74,120 @@ class AggregateConfig(BaseModel):
         return sources
 
 
-class CatalogConfig(BaseModel):
-    """Watch one of the built-in public sources at its configured interval."""
+class PyPIConfig(BaseModel):
+    """Watch stable numeric releases of a public PyPI project."""
 
     model_config = ConfigDict(extra="forbid")
-    source: Topic = Field(
-        json_schema_extra={"enum": [info.id for info in available_feeds()]}
+    package: Package
+    every: Interval = "5m"
+
+    @property
+    def source(self) -> str:
+        return f"pypi/{self.package}"
+
+
+class NpmConfig(BaseModel):
+    """Watch stable releases of a public npm package, including scoped packages."""
+
+    model_config = ConfigDict(extra="forbid")
+    package: NpmPackage
+    every: Interval = "10m"
+
+    @property
+    def source(self) -> str:
+        return f"npm/{self.package}"
+
+
+class GitHubConfig(BaseModel):
+    """Watch published releases of a public GitHub repository, excluding prereleases."""
+
+    model_config = ConfigDict(extra="forbid")
+    repository: Repository
+    every: Interval = "20m"
+
+    @property
+    def source(self) -> str:
+        return f"github/{self.repository}"
+
+
+class EarthquakeConfig(BaseModel):
+    """Watch USGS earthquakes at or above the minimum magnitude."""
+
+    model_config = ConfigDict(extra="forbid")
+    min_magnitude: float = Field(
+        default=4.5,
+        ge=0,
+        le=10,
+        multiple_of=0.1,
+        allow_inf_nan=False,
+        strict=True,
+        description="Minimum magnitude, inclusive, to one decimal place.",
+        examples=[2.5, 5.0],
     )
+    every: Interval = "2m"
+
+    @property
+    def source(self) -> str:
+        return f"earthquakes/{self.min_magnitude or 0:.1f}"
+
+
+class IncidentsConfig(BaseModel):
+    """Watch incident updates from a supported public status page."""
+
+    model_config = ConfigDict(extra="forbid")
+    service: str = Field(
+        description="Service whose public status page to check.",
+        examples=["github"],
+        json_schema_extra={"enum": list(STATUS_SERVICES)},
+    )
+    every: Interval = "2m"
+
+    @field_validator("service")
+    @classmethod
+    def known_service(cls, value: str) -> str:
+        if value not in STATUS_SERVICES:
+            raise ValueError("Choose a supported status service from list_feed_types.")
+        return value
+
+    @property
+    def source(self) -> str:
+        return f"status/{self.service}"
+
+
+class CatalogConfig(BaseModel):
+    """Watch a catalog source. Omit every for the source's default interval."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(
+        description="Public source ID from list_catalog, pypi/<package>, npm/<package> or github/<owner>/<repo>.",
+        examples=["status/github", "earthquakes/4.5", "fastmcp"],
+    )
+    every: Interval | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("source")
     @classmethod
     def known_source(cls, source: str) -> str:
-        try:
-            get_feed(source)
-        except ValueError:
-            raise ValueError(
-                f"Unknown catalog source {source!r}. Call list_catalog to find a source ID."
-            ) from None
-        return source
+        return resolve_source(source).id
+
+
+PUBLIC_TYPES: dict[
+    str,
+    type[
+        CatalogConfig
+        | PyPIConfig
+        | GitHubConfig
+        | NpmConfig
+        | EarthquakeConfig
+        | IncidentsConfig
+    ],
+] = {
+    "catalog": CatalogConfig,
+    "pypi": PyPIConfig,
+    "npm": NpmConfig,
+    "github": GitHubConfig,
+    "earthquake": EarthquakeConfig,
+    "incidents": IncidentsConfig,
+}
 
 
 @dataclass(frozen=True)
@@ -97,9 +202,18 @@ class FeedType(Generic[Settings]):
     config_model: type[Settings]
     build: Callable[[Settings], Producer]
     publishable: bool = False
+    # Opt in only when changing this setting cannot change upstream identity.
+    cadence_field: str | None = None
 
     def __post_init__(self) -> None:
         TypeAdapter(Topic).validate_python(self.name)
+        if (
+            self.cadence_field is not None
+            and self.cadence_field not in self.config_model.model_fields
+        ):
+            raise ValueError(
+                "cadence_field must name a field in the feed's configuration."
+            )
 
 
 ConfigModels = Mapping[str, type[BaseModel]]
@@ -107,7 +221,7 @@ BUILTINS: ConfigModels = {
     "topic": TopicConfig,
     "clock": ClockConfig,
     "aggregate": AggregateConfig,
-    "catalog": CatalogConfig,
+    **PUBLIC_TYPES,
 }
 
 
@@ -128,6 +242,9 @@ class Definition(BaseModel):
     name: Topic
     type: Topic
     config: dict[str, JsonValue]
+    cadence_field: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     publishable: bool = Field(default_factory=lambda data: data.get("type") == "topic")
     inbox: bool = False
     retention: Retention | None = DEFAULT_RETENTION
@@ -151,6 +268,36 @@ class Definition(BaseModel):
         if self.type == "aggregate" and self.name in self.sources:
             raise ValueError("A feed cannot collect itself.")
         return self
+
+    @property
+    def public_source(self) -> tuple[Source, float] | None:
+        """Resolve the target and effective cadence for discovery and storage."""
+        if self.type == "installed":
+            name = self.config.get("source")
+            if not isinstance(name, str):
+                return None
+            source = resolve_source(name)
+            seconds = self.config.get("every_seconds")
+            return source, seconds if isinstance(
+                seconds, int | float
+            ) else source.default_seconds
+        model = PUBLIC_TYPES.get(self.type)
+        if model is None:
+            return None
+        settings = model.model_validate(self.config)
+        source = resolve_source(settings.source)
+        return source, interval_seconds(
+            settings.every
+        ) if settings.every else source.default_seconds
+
+    @property
+    def checkpoint_config(self) -> dict[str, JsonValue]:
+        """Checkpoints and event IDs survive interval edits and equivalent aliases."""
+        if public := self.public_source:
+            return {"source": public[0].key}
+        if self.cadence_field is not None:
+            return {k: v for k, v in self.config.items() if k != self.cadence_field}
+        return self.config
 
     @property
     def sources(self) -> list[str]:
@@ -185,6 +332,7 @@ class Definition(BaseModel):
         config: dict[str, Any] | None = None,
         inbox: bool = False,
         publishable: bool | None = None,
+        cadence_field: str | None = None,
         retention: str | None = None,
         now: datetime,
         models: ConfigModels = BUILTINS,
@@ -197,6 +345,7 @@ class Definition(BaseModel):
             name=name,
             type=type,
             config=settings.model_dump(mode="json"),
+            cadence_field=cadence_field,
             inbox=inbox,
             publishable=type == "topic" if publishable is None else publishable,
             clock=clock,

@@ -1,35 +1,50 @@
-# Built-in feeds
+# External feeds
 
-Croncierge can check these public sources for changes. Choose a source below and open its guide for the MCP tool call, subscription filters, and callback fields.
+A feed checks a source on its own schedule. You can check FastMCP on PyPI every ten minutes, Dagster on PyPI every three days, and OpenClaw on GitHub every half hour. One MCP subscription can follow all three.
 
-| Source | ID to pass to `--feed` | Interval |
+| Source | Source ID | Default interval |
 | --- | --- | --- |
 | [PyPI releases](../docs/catalog/pypi.mdx) | `pypi/<package>` | 5 min |
-| [FastMCP on PyPI](fastmcp_releases/) | `fastmcp` | 5 min |
+| [npm releases](../docs/catalog/npm.mdx) | `npm/<package>` | 10 min |
 | [GitHub releases](../docs/catalog/github.mdx) | `github/<owner>/<repo>` | 20 min |
 | [Service incidents](../docs/catalog/incidents.mdx) | `status/<service>` | 2 min |
-| [USGS earthquakes](../docs/catalog/earthquakes.mdx) | `earthquakes/4.5` | 2 min |
+| [USGS earthquakes](../docs/catalog/earthquakes.mdx) | `earthquakes/<magnitude>` | 2 min |
 
-Use the names below with the corresponding prefix from the table. For example, the source ID for uv releases is `github/astral-sh/uv`.
-
-**GitHub** · `anthropics/claude-code`, `astral-sh/uv`, `cli/cli`, `denoland/deno`, `docker/compose`, `hashicorp/terraform`, `kubernetes/kubernetes`, `microsoft/playwright`, `modelcontextprotocol/python-sdk`
+Supply a public project name such as `pypi/requests`, `npm/typescript`, or `github/psf/requests`. The short ID [`fastmcp`](fastmcp_releases/) also works for `pypi/fastmcp`. For USGS, choose a minimum magnitude from 0 through 10 in steps of 0.1, such as `earthquakes/2.5`. The default is `earthquakes/4.5`. For status pages, use one of the names below with the `status/` prefix.
 
 **Service incidents** · `atlassian`, `claude`, `cloudflare`, `discord`, `docker`, `figma`, `github`, `hashicorp`, `netlify`, `npm`, `openai`, `python`, `reddit`, `render`, `supabase`, `vercel`
 
-**PyPI** · `anthropic`, `boto3`, `dagster`, `dbt-core`, `dlt`, `duckdb`, `fastapi`, `google-genai`, `gradio`, `httpx`, `httpx2`, `langchain`, `langgraph`, `litellm`, `mcp`, `numpy`, `openai`, `openai-agents`, `pandas`, `polars`, `prefect`, `pyarrow`, `pydantic`, `pydantic-ai`, `pytest`, `rich`, `ruff`, `sqlalchemy`, `starlette`, `streamlit`, `tiktoken`, `transformers`, `ty`, `typer`, `uvicorn`
+Operators can also enable [web checks](../docs/catalog/web.mdx) for specific HTTPS origins. These feeds follow HTTP status changes, JSON field values, and additional Statuspage sites. [AI page decisions](../docs/catalog/decisions.mdx) require a separate Python configuration.
 
 ## Start a feed
 
-Call [`list_catalog`](../docs/reference/tools.mdx#list_catalog) to find a source on a running server. If a feed already exists, subscribe to its name. Otherwise use [`create_feed`](../docs/reference/tools.mdx#create_feed) with the source ID in `config.source`. All subscribers share the same checks. The first successful check records existing items without announcing them.
+Use [Add feed in the viewer](../docs/inspect.mdx#add-a-feed) to try these sources in a browser. Over MCP, set `type` to `pypi`, `npm`, `github`, `incidents`, or `earthquake`. For example, `incidents` takes `{"service":"github"}` and `earthquake` takes `{"min_magnitude":2.5}` in `config`.
 
-You can also use [uv](https://docs.astral.sh/uv/getting-started/installation/) to list sources without contacting them and select feeds at startup.
+Call [`list_catalog`](../docs/reference/tools.mdx#list_catalog) with a source ID to find feeds already checking it. Reuse a feed with the interval you want or call [`create_feed`](../docs/reference/tools.mdx#create_feed) to create one.
+
+```json
+{
+  "name": "openclaw-releases",
+  "type": "github",
+  "config": {
+    "repository": "openclaw/openclaw",
+    "every": "30m"
+  }
+}
+```
+
+Subscribe to `feed.event` with `{"feeds":["openclaw-releases"]}`. The first successful check records existing releases. Subsequent checks report new ones. Set `every` to a whole number of minutes, hours, or days from `1m` through `365d`. [See more examples](../docs/catalog.mdx).
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), you can also browse source examples without contacting them and select feeds at startup.
 
 ```bash
 uvx croncierge feeds
 uvx croncierge --feed github/astral-sh/uv --feed status/github
 ```
 
-The server uses each selected source ID as the feed name. To follow uv releases, subscribe to `feed.event` with `{"feeds":["github/astral-sh/uv"]}`. To hear only about GitHub incident resolutions, use `{"feeds":["status/github"],"kinds":["resolved"]}`.
+The server uses each selected source ID as the feed name. For a scoped package like `@modelcontextprotocol/sdk`, use [the npm tool example](../docs/catalog/npm.mdx#subscribe-to-a-package) to choose a local name without `@`.
+
+To follow uv releases, subscribe to `feed.event` with `{"feeds":["github/astral-sh/uv"]}`. To hear only about GitHub incident resolutions, use `{"feeds":["status/github"],"kinds":["resolved"]}`.
 
 An external scheduler can call `get_feed("github/astral-sh/uv")` from the `croncierge` package and [read that source once per run](../docs/feeds.mdx#run-a-single-check). A separate worker can forward selected facts using the `publish` tool. That path sends `message.published`, so subscribers can tell it apart from a server-installed feed.
 

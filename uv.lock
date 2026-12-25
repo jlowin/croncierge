@@ -385,6 +385,7 @@ dependencies = [
     { name = "py-key-value-aio", extra = ["filetree", "wrappers-encryption"] },
     { name = "pydantic" },
     { name = "tzdata" },
+    { name = "watchfiles" },
 ]
 
 [package.dev-dependencies]
@@ -412,6 +413,7 @@ requires-dist = [
     { name = "py-key-value-aio", extras = ["filetree", "wrappers-encryption"], specifier = ">=0.5,<0.6" },
     { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "tzdata", specifier = ">=2025.2" },
+    { name = "watchfiles", specifier = ">=1.0,<2" },
 ]
 
 [package.metadata.requires-dev]

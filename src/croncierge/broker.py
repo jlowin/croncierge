@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing, asynccontextmanager
 from copy import copy
@@ -13,12 +14,13 @@ from typing import TYPE_CHECKING, Any
 from fastmcp import FastMCP
 from fastmcp_events import subscribe_events
 
-from .catalog import get_feed
-from .definitions import BUILTINS, CatalogConfig, Definition, FeedType, Producer
+from ._polls import watch_polls
+from .definitions import BUILTINS, PUBLIC_TYPES, Definition, FeedType, Producer
 from .events import FeedEvent, FeedEvents, event_schema, producer_event
 from .feeds import Feed, FeedCheck, MCPFeed, ProjectionError
 from .log import BrokerLog
 from .runtime import Timer, commit
+from .sqlite import SQLiteStore
 from .storage import Store
 from .webhooks import AllowedWebhooks
 
@@ -37,17 +39,30 @@ class Broker:
         *,
         feed_types: Sequence[FeedType[Any]],
         catalog: bool,
+        scheduler: str = "local",
     ):
+        self.polls = None
+        if scheduler == "dagster":
+            if not isinstance(store, SQLiteStore):
+                raise ValueError("Dagster scheduling requires SQLiteStore.")
+            self.polls = store
+        elif scheduler != "local":
+            raise ValueError("Choose local or dagster scheduling.")
         self.server = server
         self.store = store
         self.running = False
         self.stopped = False
         self.models = dict(BUILTINS)
         if not catalog:
-            del self.models["catalog"]
+            for kind in PUBLIC_TYPES:
+                del self.models[kind]
         self.custom: dict[str, FeedType[Any]] = {}
         for item in feed_types:
-            if item.name in self.models or item.name in {"catalog", "installed"}:
+            if (
+                item.name in self.models
+                or item.name in PUBLIC_TYPES
+                or item.name == "installed"
+            ):
                 raise ValueError(f"Duplicate or reserved feed type: {item.name}")
             self.models[item.name] = item.config_model
             self.custom[item.name] = item
@@ -83,10 +98,13 @@ class Broker:
         """Resolve only trusted sources configured on this server."""
         if definition.type == "installed":
             return self.installed.get(definition.name)
-        if definition.type == "catalog":
+        if definition.type in PUBLIC_TYPES:
             if "catalog" not in self.models:
                 raise ValueError("The server operator has disabled catalog feeds.")
-            return get_feed(CatalogConfig.model_validate(definition.config).source)
+            public = definition.public_source
+            assert public is not None
+            source, seconds = public
+            return source.producer(name=definition.name, seconds=seconds)
         if definition.type in ("topic", "clock", "aggregate"):
             return None
         factory = self.custom.get(definition.type)
@@ -141,23 +159,35 @@ class Broker:
     @asynccontextmanager
     async def lifespan(self, server: FastMCP) -> AsyncGenerator[dict, None]:
         with self.store.own_timer():
+            if isinstance(self.store, SQLiteStore):
+                # Revoke previous registrations before serving, even when restarting
+                # in Dagster mode with fewer trusted declarations or --no-catalog.
+                with self.store.own_timer(suffix=".poll.lock"):
+                    self.store.schedule_polls([])
             await asyncio.to_thread(self.store.install, [])
             self.sources_changed.set()
             self.running, self.stopped = True, False
             try:
                 async with self.timer.lifespan(server), asyncio.TaskGroup() as tasks:
                     supervisor = tasks.create_task(self._supervise())
+                    watcher = (
+                        tasks.create_task(watch_polls(self.polls, self.published))
+                        if self.polls
+                        else None
+                    )
                     try:
                         yield {}
                     finally:
                         supervisor.cancel()
+                        if watcher:
+                            watcher.cancel()
             finally:
                 self.running, self.stopped = False, True
                 self.checks.clear()
 
     async def _supervise(self) -> None:
         """Reconcile on configuration changes, outside any caller's auth context."""
-        running: dict[str, tuple[Definition, asyncio.Task[None]]] = {}
+        running: dict[str, tuple[Definition, asyncio.Task[None] | Feed]] = {}
         async with asyncio.TaskGroup() as tasks:
             while True:
                 await self.sources_changed.wait()
@@ -177,8 +207,11 @@ class Broker:
                     and self.available(f)
                 }
                 for name, (old, task) in list(running.items()):
-                    if old != desired.get(name) or task.done():
-                        task.cancel()
+                    if old != desired.get(name) or (
+                        isinstance(task, asyncio.Task) and task.done()
+                    ):
+                        if isinstance(task, asyncio.Task):
+                            task.cancel()
                         self.checks.pop((old.id, old.revision), None)
                         del running[name]
                 for name, definition in desired.items():
@@ -197,10 +230,35 @@ class Broker:
                     except Exception as error:  # noqa: BLE001 - isolate operator code
                         self._unavailable_source(definition, error)
                         continue
-                    running[name] = (
-                        definition,
-                        tasks.create_task(self._run(definition, source)),
-                    )
+                    if self.polls and isinstance(source, Feed):
+                        self.checks[definition.id, definition.revision] = FeedCheck()
+                        running[name] = (definition, source)
+                    else:
+                        running[name] = (
+                            definition,
+                            tasks.create_task(self._run(definition, source)),
+                        )
+                if self.polls:
+                    try:
+                        active = [
+                            (f, s.every)
+                            for f, s in running.values()
+                            if isinstance(s, Feed)
+                        ]
+                        # A cancelled thread can otherwise commit stale permissions
+                        # after a replacement broker has taken the process lock.
+                        registration = asyncio.create_task(
+                            asyncio.to_thread(self.polls.schedule_polls, active)
+                        )
+                        try:
+                            await asyncio.shield(registration)
+                        except asyncio.CancelledError:
+                            await registration
+                            raise
+                    except Exception:
+                        logger.exception("Cannot register periodic feeds. Retrying.")
+                        await asyncio.sleep(1)
+                        self.sources_changed.set()
 
     async def _run(self, feed: Definition, source: Producer) -> None:
         check = FeedCheck()
@@ -209,6 +267,16 @@ class Broker:
         delay = 1
         while True:
             try:
+                if isinstance(source, Feed) and isinstance(self.store, SQLiteStore):
+                    deadline = await asyncio.to_thread(
+                        self.store.inherited_deadline, feed, source.every
+                    )
+                    if deadline > time.time():
+                        saved = await asyncio.to_thread(self.store.poll_status, feed)
+                        if saved:
+                            check.status = saved.status
+                            check.last_success_at = saved.last_success_at
+                        await asyncio.sleep(deadline - time.time())
                 cursor = await asyncio.to_thread(self.store.position, feed)
                 if isinstance(source, MCPFeed):
                     await self._relay(feed, source, cursor)

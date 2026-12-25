@@ -92,7 +92,7 @@ Choose one of the options below. The terminal and live viewer work without a mod
 
 The clock’s receipt confirms that Croncierge accepted the request. If the callback didn’t arrive, [`list_events`](/reference/tools#list_events) can show whether the clock fired.
 
-The agent and terminal examples use `first-call`. In the viewer, expand **Caller exited** and substitute the value of `receipt.name` for `first-call`. Keep the viewer running while you check. It deletes its feeds on shutdown.
+The agent and terminal examples use `first-call`. In the viewer, expand **Caller exited** and substitute the value of `receipt.name` for `first-call`. Keep the viewer running while you check. It removes its demo clocks on shutdown. [Public feeds you add](/inspect#add-a-feed) to the running server stay active.
 
 ```bash
 uv run --no-project \

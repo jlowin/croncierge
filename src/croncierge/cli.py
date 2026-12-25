@@ -11,8 +11,9 @@ from pathlib import Path
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
 from . import _listen
-from .catalog import available_feeds, get_feed
+from .catalog import available_feeds, get_feed, resolve_source
 from .server import Croncierge
+from .web_feeds import web_feed_types
 from .webhooks import AllowedWebhooks, encrypted_store
 
 MINT = "mint@4.3.204"
@@ -69,7 +70,9 @@ def main() -> None:
     commands = parser.add_subparsers(
         dest="command", title="commands", metavar="[command]"
     )
-    commands.add_parser("feeds", help="Browse available public sources offline")
+    commands.add_parser(
+        "feeds", help="Browse public source examples and fixed IDs offline"
+    )
     listen = commands.add_parser(
         "listen",
         help="Subscribe to a running server and print events",
@@ -128,24 +131,51 @@ def main() -> None:
         action="append",
         default=[],
         metavar="ID",
-        help="Enable a built-in feed. Repeat to enable more. See 'croncierge feeds'.",
+        help="Enable pypi/<package>, npm/<package>, github/<owner>/<repo> or a fixed ID. Repeat to enable more.",
+    )
+    parser.add_argument(
+        "--allow-feed-origin",
+        action="append",
+        metavar="HTTPS_ORIGIN",
+        help="Allow uptime, json and statuspage feeds on this exact public HTTPS origin. Repeat to allow more. Local scheduler only.",
     )
     parser.add_argument(
         "--no-catalog",
         action="store_true",
-        help="Disable client-configured catalog feeds. Explicit --feed sources still run.",
+        help="Disable client-configured catalog feeds. Explicit --feed and --allow-feed-origin still work.",
+    )
+    parser.add_argument(
+        "--scheduler",
+        choices=("local", "dagster"),
+        default="local",
+        help="Drive periodic feeds locally or from the croncierge.dagster sensor sharing this SQLite database.",
     )
     args = parser.parse_args()
     if args.command == "listen":
         _listen.run(listen, args)
         return
     if args.command == "feeds":
+        print(
+            "Use pypi/<package>, npm/<package> or github/<owner>/<repo> for public releases."
+        )
+        print("Examples and fixed sources (default intervals):")
         for info in available_feeds():
             print(f"{info.id:<37} {info.every_seconds / 60:>2g}m  {info.description}")
         return
     if args.command == "dev":
         _dev(dev, args.target, args.flags)
         return
+    web_types = ()
+    if args.allow_feed_origin:
+        if args.scheduler == "dagster":
+            parser.error(
+                "For --allow-feed-origin with Dagster, use Python and pass the same "
+                "feed_types=web_feed_types(origins=[...]) to Croncierge and feed_sensor."
+            )
+        try:
+            web_types = web_feed_types(origins=args.allow_feed_origin)
+        except ValueError as exc:
+            parser.error(f"argument --allow-feed-origin: {exc}")
     token = os.environ.get("CRONCIERGE_TOKEN")
     if args.stdio and (token or args.webhook_origin):
         parser.error("Use HTTP for bearer auth and webhook subscriptions.")
@@ -180,14 +210,20 @@ def main() -> None:
         hooks = AllowedWebhooks(
             args.webhook_origin, store=encrypted_store(directory, key)
         )
-    if len(set(args.feed)) != len(args.feed):
-        parser.error("Pass each --feed ID only once.")
     try:
         feeds = [get_feed(name) for name in args.feed]
+        if len({resolve_source(feed.name).key for feed in feeds}) != len(feeds):
+            parser.error("Pass each --feed ID only once.")
     except ValueError as exc:
         parser.error(f"argument --feed: invalid choice. {exc}")
     server = Croncierge(
-        args.db, auth=auth, webhooks=hooks, feeds=feeds, catalog=not args.no_catalog
+        args.db,
+        auth=auth,
+        webhooks=hooks,
+        feeds=feeds,
+        feed_types=web_types,
+        catalog=not args.no_catalog,
+        scheduler=args.scheduler,
     )
     with suppress(KeyboardInterrupt):
         if args.stdio:

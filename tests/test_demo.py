@@ -457,3 +457,160 @@ async def test_ctrl_c_cleans_up_only_the_viewer_schedules(tmp_path, monkeypatch)
             if demo.returncode is None:
                 demo.terminate()
                 await demo.wait()
+
+
+async def test_viewer_feed_controls_reject_unknown_calls_and_cross_origin(viewer):
+    data = {
+        "name": "watch",
+        "type": "pypi",
+        "config": {"package": "dagster"},
+        "inbox": False,
+    }
+    assert (
+        await viewer.post(
+            "/feeds", json=data, headers={"Origin": "https://other.example"}
+        )
+    ).status_code == 403
+    assert (await viewer.post("/feeds", content=b"{}")).status_code == 415
+    for bad in [
+        {"type": "clock", "config": {"when": "every 1m"}},
+        {"type": "incidents", "config": {"service": "https://example.org"}},
+        {"type": "earthquake", "config": {"min_magnitude": "3.0"}},
+        {"type": "catalog", "config": {"source": "status/github"}},
+        {"type": "uptime", "config": {"url": "https://example.org"}},
+        {"config": {"package": "https://example.org"}},
+        {"config": {"package": "fastmcp", "every": "1s"}},
+        {"tool": "delete_feed"},
+    ]:
+        assert (await viewer.post("/feeds", json=data | bad)).status_code == 400
+    assert (
+        await viewer.request("DELETE", "/feeds", json={"id": "watch"})
+    ).status_code == 409
+
+
+@pytest.mark.parametrize("external", [False, True])
+async def test_feed_watch_is_scoped_and_uses_real_mcp_push(
+    tmp_path, monkeypatch, external
+):
+    from fastmcp_events import EventsClientExtension
+
+    from croncierge import Batch, FeedUpdate, get_feed
+
+    monkeypatch.syspath_prepend(str(DEMO.parent))
+    from examples.viewer_feeds import Watches
+    from examples.worker import Conflict, Worker
+
+    release = asyncio.Event()
+
+    async def poll(self, cursor):
+        await release.wait()
+        return Batch(
+            "release-1",
+            {
+                "1": FeedUpdate(
+                    feed="github/openclaw/openclaw",
+                    kind="release",
+                    title="<script>untrusted</script>",
+                    occurred_at=datetime.now().astimezone(),
+                    url="https://github.com/openclaw/openclaw/releases",
+                )
+            },
+        )
+
+    monkeypatch.setattr(type(get_feed("github/openclaw/openclaw")), "poll", poll)
+    server = create_server(tmp_path / "server.db")
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        observed = asyncio.Event()
+        log = []
+
+        def report(stage, **values):
+            log.append((stage, values))
+            if stage == "observed":
+                observed.set()
+
+        worker = Worker(client, client, "unused", tmp_path, report)
+        watches = Watches(worker, external=external)
+        await watches.discover()
+        await client.call_tool("create_feed", {"name": "unrelated"})
+        receipt = await watches.add(
+            {
+                "name": "watch",
+                "type": "github",
+                "config": {"repository": "OpenClaw/OpenClaw"},
+                "inbox": True,
+            }
+        )
+        try:
+            assert receipt["config"] == {
+                "repository": "openclaw/openclaw",
+                "every": "20m",
+            }
+            [item] = watches.snapshot()
+            with pytest.raises(Conflict):
+                await watches.stop({"name": "unrelated"})
+            await client.call_tool(
+                "publish", {"feed": "unrelated", "message": "private"}
+            )
+            assert item["listening"]
+            assert log[0][0] == "created" and log[0][1]["cursor"] is not None
+            release.set()
+            await asyncio.wait_for(observed.wait(), timeout=5)
+            assert [v["event"]["data"]["feed"] for k, v in log if k == "observed"] == [
+                "watch"
+            ]
+            await watches.stop({"id": item["id"]})
+            with pytest.raises(Conflict):
+                await watches.stop({"id": item["id"]})
+            remaining = {f.name for f in await server.list_feeds()}
+            assert remaining == ({"watch", "unrelated"} if external else {"unrelated"})
+        finally:
+            await watches.close()
+
+
+async def test_feed_dialog_uses_available_schemas(chrome, viewer):
+    async with chrome.async_playwright() as driver:
+        browser = await driver.chromium.launch(channel="chrome")
+        page = await browser.new_page(viewport={"width": 375, "height": 750})
+        await page.goto(str(viewer.base_url))
+        await page.get_by_role("button", name="Add feed").click()
+        dialog = page.get_by_role("dialog", name="Add feed")
+        await chrome.expect(dialog.get_by_label("Check every")).to_have_value("5m")
+        await dialog.get_by_label("Feed type").select_option("github")
+        await chrome.expect(dialog.get_by_label("Check every")).to_have_value("20m")
+        await dialog.get_by_label("Feed name").fill("watch")
+        await dialog.get_by_label("Repository").fill("<script>invalid</script>")
+        await dialog.get_by_role("button", name="Create feed").click()
+        await chrome.expect(dialog.get_by_role("alert")).to_contain_text("repository")
+        assert await dialog.locator("script").count() == 0
+        assert await dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
+
+        # Inspect the browser's request without starting any upstream polling.
+        submissions = []
+
+        async def intercept(route):
+            submissions.append(route.request.post_data_json)
+            await route.fulfill(status=409, body="Preview only")
+
+        await page.route("**/feeds", intercept)
+        await dialog.get_by_label("Feed type").select_option("incidents")
+        assert not await dialog.locator('option[value="catalog"]').count()
+        await chrome.expect(
+            dialog.get_by_role("combobox", name="Service", exact=True)
+        ).to_have_value("github")
+        await dialog.get_by_role("combobox", name="Service", exact=True).select_option(
+            "vercel"
+        )
+        await chrome.expect(dialog.get_by_label("Check every")).to_have_value("2m")
+        await dialog.get_by_role("button", name="Create feed").click()
+        await chrome.expect(dialog.get_by_role("alert")).to_have_text("Preview only")
+        assert submissions[-1]["config"] == {"service": "vercel", "every": "2m"}
+        await dialog.get_by_label("Feed type").select_option("earthquake")
+        magnitude = dialog.get_by_label("Minimum magnitude")
+        await chrome.expect(magnitude).to_have_value("4.5")
+        for attr, value in [("min", "0"), ("max", "10"), ("step", "0.1")]:
+            await chrome.expect(magnitude).to_have_attribute(attr, value)
+        await magnitude.fill("2.5")
+        await dialog.get_by_role("button", name="Create feed").click()
+        await chrome.expect(dialog.get_by_role("alert")).to_have_text("Preview only")
+        assert submissions[-1]["config"] == {"min_magnitude": 2.5, "every": "2m"}
+        await browser.close()

@@ -1,0 +1,128 @@
+---
+title: "Web checks"
+description: "Watch an HTTP status, compare a JSON field, or follow incident updates from another Statuspage site."
+---
+
+A status page can stay online throughout an outage. Use `uptime` to check whether the page responds, `json` to check the service health it reports, or `statuspage` to follow individual incidents.
+
+## Allow a site
+
+Web checks are off by default. [Start Croncierge](/hosting#start-a-server) with one `--allow-feed-origin` flag per public HTTPS origin.
+
+```bash
+uvx croncierge \
+  --allow-feed-origin https://www.githubstatus.com \
+  --allow-feed-origin https://status.twilio.com
+```
+
+Each flag allows clients to request checks on **any path** at that exact origin. Omit the trailing slash. Subdomains need separate approval. Croncierge sends a GET without credentials, checks that the destination is public on every request, and never follows redirects. URLs cannot contain an IP address, explicit port, credentials, query string, or fragment.
+
+Use [`list_feed_types`](/reference/tools#list_feed_types) to see the available types. Each example below pairs a [`create_feed` request](/reference/tools#create_feed) with [`feed.event` subscription arguments](/subscriptions). Checks default to every five minutes. Changing only [`every`](/catalog#change-the-interval) preserves the previous result.
+
+## Check an HTTP status
+
+<Prompt description="Watch the GitHub status endpoint">
+Use Croncierge to check https://www.githubstatus.com/api/v2/status.json every two minutes. Tell me when it stops returning HTTP 200 and when it recovers. Include the response code if available.
+</Prompt>
+
+```json create_feed
+{
+  "name": "github-endpoint",
+  "type": "uptime",
+  "config": {
+    "url": "https://www.githubstatus.com/api/v2/status.json",
+    "expect": 200,
+    "every": "2m"
+  }
+}
+```
+
+```json feed.event
+{"feeds": ["github-endpoint"]}
+```
+
+The first check establishes a baseline, even if the endpoint is down. A change from 200 to 503 sends `uptime.down` with `payload.status_code` set to `503`. Another 503 stays quiet. Returning to 200 sends `uptime.up`. A connection failure or timeout counts as down with a null status code.
+
+`expect` accepts an exact HTTP status from 200 through 599 and defaults to 200. Use `"not 404"` to detect when a missing page starts returning another code. Even a 500 satisfies that condition.
+
+## Compare a JSON field
+
+GitHub sets `status.indicator` to `"none"` when it reports no impact. This feed tells you when that changes and when the indicator returns to normal.
+
+```json create_feed
+{
+  "name": "github-health",
+  "type": "json",
+  "config": {
+    "url": "https://www.githubstatus.com/api/v2/status.json",
+    "path": "/status/indicator",
+    "equals": "none"
+  }
+}
+```
+
+```json feed.event
+{"feeds": ["github-health"]}
+```
+
+After the initial reading, a change from `"none"` to `"minor"` sends `json.cleared` with `payload.matched` set to `false`. A move from `"minor"` to `"major"` still fails the comparison, so it stays quiet. A return to `"none"` sends `json.matched` with `true`. Both events include the URL and the comparison result.
+
+Use slash-separated object keys in `path`. Arrays are unsupported. Match a string, boolean, integer, or decimal of the same type. A missing field or a type change fails the check and preserves the previous result.
+
+## Add a Statuspage site
+
+For a service outside the [built-in list](/catalog/incidents#services), supply its Statuspage origin. Croncierge reads `/api/v2/incidents.json` and records existing updates silently.
+
+```json create_feed
+{
+  "name": "twilio-incidents",
+  "type": "statuspage",
+  "config": {
+    "url": "https://status.twilio.com",
+    "every": "10m"
+  }
+}
+```
+
+```json feed.event
+{
+  "feeds": ["twilio-incidents"],
+  "kinds": ["investigating", "resolved"]
+}
+```
+
+This subscription receives `status.incident` when Twilio posts an investigation or a resolution. Use `payload.title` and `payload.url` to open the report. Omit `kinds` for [all updates](/catalog/incidents#incident-details).
+
+## Troubleshoot a check
+
+Inspect `check.status` with [`get_feed`](/reference/tools#get_feed). For uptime, a successful check can report that the endpoint is down. JSON and Statuspage checks require an uncompressed HTTP 200 response. The limit is 256 KiB for JSON and 4 MiB for Statuspage. Failed reads retry without changing the last valid result.
+
+To evaluate a question about the text of one page, see [AI page decisions](/catalog/decisions).
+
+## Check approved websites with Dagster
+
+The CLI rejects `--allow-feed-origin` with `--scheduler dagster`. In Python, share one set of approved origins between the server and the [Dagster sensor](/dagster). Save these two files in the same directory.
+
+```python web_server.py
+from croncierge import Croncierge
+from croncierge.web_feeds import web_feed_types
+
+types = web_feed_types(
+    origins=["https://www.githubstatus.com", "https://status.twilio.com"]
+)
+
+if __name__ == "__main__":
+    server = Croncierge("web.db", scheduler="dagster", feed_types=types)
+    server.run(transport="http", host="127.0.0.1", port=8765)
+```
+
+```python web_checks.py
+from dagster import Definitions
+
+from croncierge.dagster import feed_sensor
+from web_server import types
+
+defs = Definitions(sensors=[feed_sensor(feed_types=types)])
+```
+
+Stop any server on port `8765` and run `uv run --no-project --with croncierge python web_server.py` from that directory. Open a second terminal there and use the [Dagster startup command](/dagster#try-it-locally) with `CRONCIERGE_DB="$PWD/web.db"` and `-m web_checks`. Create the feeds on this server using the examples above.

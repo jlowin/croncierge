@@ -20,6 +20,14 @@ function summary(row) {
       return "Worker connected";
     case "listening":
       return "Subscribed to feed.event";
+    case "created":
+      return row.receipt.name + " created";
+    case "observed": {
+      const { feed, type, payload } = row.event.data;
+      return feed + " · " + (payload.title || payload.version || type);
+    }
+    case "unwatched":
+      return row.removed ? row.name + " removed" : "Stopped listening to " + row.name;
     case "account":
       return row.plan.name + " plan";
     case "caller":
@@ -58,6 +66,7 @@ function detail(row) {
       return "feed.event · push";
     case "exit":
       return "create_feed · result";
+    case "observed":
     case "received":
       return row.event.name;
     default:
@@ -150,7 +159,7 @@ function clocks() {
 function controls() {
   const { wake, ping } = state.schedules;
   const disabled = !online || pending || state.disconnected;
-  for (const node of document.querySelectorAll("form button, form select, #inspect, #refresh"))
+  for (const node of document.querySelectorAll("form button, form select, #inspect, #refresh, #addFeed, #watches button"))
     node.disabled = disabled;
   $("wakeAction").hidden = !!wake;
   $("wakeStatus").hidden = !wake;
@@ -231,6 +240,7 @@ feed.onmessage = (event) => {
     text("scheduler", ready.scheduler.url);
     text("inbox", ready.inbox.url);
   }
+  renderWatches();
   records = snapshot;
   online = true;
   update();
@@ -297,3 +307,119 @@ $("copy").onclick = async () => {
     window.prompt("Inbox file", $("copy").title);
   }
 };
+
+const typeLabels = {
+  pypi: "PyPI releases",
+  github: "GitHub releases",
+  npm: "npm releases",
+  incidents: "Service incidents",
+  earthquake: "Earthquakes",
+};
+
+function configureTarget() {
+  const { target, fields } = state.forms[$("feedType").value];
+  const field = fields[target];
+  const input = document.createElement(field.enum ? "select" : "input");
+  input.id = "feedTarget";
+  input.required = true;
+  input.setAttribute("aria-describedby", "targetHint");
+  input.setAttribute("aria-labelledby", "targetLabel");
+  if (field.enum) {
+    for (const choice of field.enum) input.add(new Option(choice, choice));
+    input.value = field.default ?? field.examples?.[0] ?? field.enum[0];
+  } else if (field.type === "number") {
+    input.type = "number";
+    input.min = field.minimum;
+    input.max = field.maximum;
+    input.step = field.multipleOf;
+    input.value = field.default;
+  } else {
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = field.examples?.[0] || "";
+  }
+  $("feedTarget").replaceWith(input);
+  text("targetLabel", target === "min_magnitude" ? "Minimum magnitude" : field.title);
+  text("targetHint", field.type === "number"
+    ? "USGS reports from " + field.minimum + " to " + field.maximum + ", in steps of " + field.multipleOf + "."
+    : field.description);
+  const every = fields.every;
+  $("feedEvery").value = every.default || "";
+  $("feedEvery").required = every.default != null;
+  $("feedEvery").placeholder = "Source default";
+  const interval = every.anyOf?.find((item) => item.type === "string") || every;
+  text("intervalHint", interval.examples?.length ? "Examples · " + interval.examples.join(", ") : interval.description);
+  text("feedError", "");
+}
+
+$("feedType").onchange = configureTarget;
+$("addFeed").onclick = () => {
+  $("feedForm").reset();
+  $("feedType").replaceChildren();
+  for (const [kind, label] of Object.entries(typeLabels)) {
+    if (state.forms[kind]) $("feedType").add(new Option(label, kind));
+  }
+  configureTarget();
+  text("feedScope", "Only changes after the first check appear here. " +
+    (state.external ? "The server keeps checking after you stop listening or exit." :
+    "This feed runs until you remove it or exit the demo."));
+  $("feedDialog").showModal();
+};
+$("closeFeed").onclick = () => $("feedDialog").close();
+
+async function changeWatch(method, data) {
+  if (pending || !online) return;
+  pending = true;
+  controls();
+  text("feedError", "");
+  text("notice", "");
+  try {
+    const result = await fetch("/feeds", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!result.ok) throw Error((await result.text()) || "Could not update the feed.");
+    if (method === "POST") $("feedDialog").close();
+  } catch (error) {
+    text($("feedDialog").open ? "feedError" : "notice", error.message);
+  } finally {
+    pending = false;
+    controls();
+  }
+}
+
+$("feedForm").onsubmit = (event) => {
+  event.preventDefault();
+  const type = $("feedType").value;
+  const input = $("feedTarget");
+  const value = input.type === "number" ? input.valueAsNumber : input.value.trim();
+  const config = { [state.forms[type].target]: value };
+  const every = $("feedEvery").value.trim();
+  if (every) config.every = every;
+  changeWatch("POST", { type, config, name: $("feedName").value.trim(), inbox: $("feedInbox").checked });
+};
+
+function renderWatches() {
+  $("addFeed").hidden = !Object.keys(state.forms).length;
+  const watches = $("watches");
+  const key = JSON.stringify(state.feeds);
+  if (key === watches.dataset.snapshot) return;
+  watches.dataset.snapshot = key;
+  watches.replaceChildren();
+  for (const item of state.feeds) {
+    const row = document.createElement("div");
+    row.className = "line";
+    const name = document.createElement("span");
+    name.textContent = item.name + (item.listening ? " · " + (item.config.every || "default interval") : " · disconnected");
+    const stop = document.createElement("button");
+    stop.textContent = state.external ? "Stop listening" : "Remove";
+    stop.setAttribute("aria-label", stop.textContent + " " + item.name);
+    stop.onclick = () => {
+      if (state.external || window.confirm("Remove " + item.name + " and its event history?"))
+        changeWatch("DELETE", { id: item.id });
+    };
+    row.append(name, stop);
+    watches.append(row);
+  }
+}

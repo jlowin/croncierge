@@ -47,13 +47,13 @@ class SQLiteFile:
             db.executescript(self._schema)
 
     @contextmanager
-    def own_timer(self) -> Generator[None, None, None]:
+    def own_timer(self, *, suffix: str = ".lock") -> Generator[None, None, None]:
         """Hold a process lock without blocking writes to the agenda itself."""
         # SQLite's file lock is released by the OS even on a crash. Never unlink
         # the sidecar, since another process might already have it open.
         path = self.path.resolve()
         with closing(
-            sqlite3.connect(path.with_name(path.name + ".lock"), timeout=0)
+            sqlite3.connect(path.with_name(path.name + suffix), timeout=0)
         ) as lock:
             try:
                 lock.execute("BEGIN IMMEDIATE")

@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 import httpx2
 import uvicorn
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import (
@@ -32,6 +34,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
+from examples.viewer_feeds import Watches
 from examples.worker import Conflict, Worker, connected
 
 logger = logging.getLogger(__name__)
@@ -108,6 +111,7 @@ class Desk:
     def __init__(self, scheduler, inbox, args):
         self.args = args
         self.worker: Worker
+        self.watches: Watches
         self.trace: deque[dict] = deque(maxlen=100)
         self.sequence = 0
         self.changed = asyncio.Event()
@@ -154,6 +158,9 @@ class Desk:
                             k: s.model_dump(mode="json")
                             for k, s in self.worker.active.items()
                         },
+                        "feeds": self.watches.snapshot(),
+                        "forms": self.watches.forms,
+                        "external": self.watches.external,
                         "interval": self.worker.ping_seconds,
                         "pings": self.worker.pings,
                         "disconnected": self.worker.disconnected,
@@ -194,6 +201,22 @@ class Desk:
                 return Response(status_code=400)
         try:
             async with self.worker.lock:
+                if request.url.path == "/feeds" and data is not None:
+                    try:
+                        if request.method == "POST":
+                            return JSONResponse(
+                                await self.watches.add(data), status_code=201
+                            )
+                        await self.watches.stop(data)
+                        return Response(status_code=204)
+                    except ValidationError as exc:
+                        error = exc.errors(include_input=False)[0]
+                        field = ".".join(map(str, error["loc"])) or "name"
+                        return PlainTextResponse(
+                            f"{field}: {error['msg']}", status_code=400
+                        )
+                    except (ValueError, ToolError) as exc:
+                        return PlainTextResponse(str(exc), status_code=400)
                 if data is None:
                     return JSONResponse(await self.worker.inspect())
                 return await self._control(request.method, data)
@@ -244,6 +267,12 @@ class Desk:
 
 
 async def viewer(desk):
+    desk.watches = Watches(desk.worker, external=bool(desk.args.url))
+    if (
+        not desk.args.no_catalog
+        and "list_feed_types" in desk.ready["scheduler"]["tools"]
+    ):
+        await desk.watches.discover()
     docs = EXAMPLES.parent / "docs"
     assets = {
         "/favicon.svg": docs / "images" / "favicon.svg",
@@ -271,6 +300,7 @@ async def viewer(desk):
         yield
         # Uvicorn re-raises the original signal after application shutdown.
         # Finish cancelling the demo schedules before it reaches asyncio.run.
+        await desk.watches.close()
         await desk.worker.close()
 
     class Viewer(uvicorn.Server):
@@ -286,6 +316,7 @@ async def viewer(desk):
             *(Route(path, asset) for path in assets),
             Route("/trace", desk.stream),
             Route("/call", desk.command, methods=["POST", "PATCH", "DELETE"]),
+            Route("/feeds", desk.command, methods=["POST", "DELETE"]),
             Route("/schedules", desk.command, methods=["POST"]),
         ],
     )
@@ -333,6 +364,11 @@ async def main():
         default=Path(".croncierge/demo"),
         help="Local receipt directory.",
     )
+    parser.add_argument(
+        "--no-catalog",
+        action="store_true",
+        help="Hide public feed creation in this demo.",
+    )
     args = parser.parse_args()
     if not 2 <= args.delay <= 120 or len(args.note) > 240:
         parser.error("Use a delay of 2 to 120 seconds and a note up to 240 characters.")
@@ -361,6 +397,7 @@ async def main():
                         [
                             "-m",
                             "croncierge.cli",
+                            *(["--no-catalog"] if args.no_catalog else []),
                             "--db",
                             str(Path(tmp) / "agenda.db"),
                             "--port",

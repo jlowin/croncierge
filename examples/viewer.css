@@ -218,19 +218,27 @@ form {
 .running:not(.primary) button:hover {
   background: var(--wash);
 }
-#inspect {
-  margin: 24px auto 0;
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 24px;
+}
+#inspect, #addFeed {
   display: flex;
   align-items: center;
   gap: 7px;
 }
 #inspect,
+#addFeed,
 #refresh,
 #copy {
   font-size: 14px;
   color: var(--accent);
 }
 #inspect:hover,
+#addFeed:hover,
 #refresh:hover,
 #copy:hover {
   text-decoration: underline;
@@ -379,7 +387,7 @@ dialog {
 dialog::backdrop {
   background: #080b23a6;
 }
-#close {
+#close, #closeFeed {
   font-size: 26px;
   padding: 0 5px;
   font-weight: 400;
@@ -461,7 +469,7 @@ dd {
     margin: 0;
     padding: 11px 12px;
   }
-  #inspect {
+  .actions {
     margin-top: 15px;
   }
   section {
@@ -497,4 +505,66 @@ dd {
     font-size: 14px;
     padding: 0 8px;
   }
+}
+#feedForm {
+  margin-top: 20px;
+  gap: 15px;
+}
+#feedForm label {
+  display: grid;
+  font-size: 14px;
+  font-weight: 550;
+  gap: 5px;
+  min-width: 0;
+}
+#feedForm input:not([type="checkbox"]),
+#feedForm select,
+#feedForm button {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+#feedForm input:not([type="checkbox"]),
+#feedForm select {
+  background: var(--page);
+  border: 1px solid var(--line);
+  font-weight: normal;
+}
+#feedForm .keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.keep input {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+#feedForm p, #watches {
+  font-size: 14px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+#targetHint, #intervalHint {
+  margin-top: -10px;
+}
+#feedForm #feedError {
+  color: light-dark(#a63333, #ff9386);
+}
+#feedError:empty {
+  display: none;
+}
+#watches .line {
+  gap: 14px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#watches button {
+  color: var(--accent);
+  flex-shrink: 0;
+  padding: 7px 0;
 }

@@ -30,7 +30,7 @@ The default endpoint is `http://127.0.0.1:8765/mcp` over Streamable HTTP. Severa
 
 Every callback comes from a **feed**, a named source of events.
 
-An agent waiting for the next FastMCP release can set a [clock](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog/pypi.mdx#subscribe-to-a-package), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+An agent waiting for the next FastMCP release can set a [clock](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can set up a [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog/pypi.mdx#subscribe-to-a-package) to check PyPI every ten minutes. When Croncierge detects a new stable release, the callback carries the version number and a link to the release.
 
 Agents call `create_feed` to set a clock, open a topic for messages, or start a [built-in integration](https://github.com/jlowin/croncierge/tree/main/feeds). An aggregate feed collects events from several sources. The [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) lets developers add their own sources.
 

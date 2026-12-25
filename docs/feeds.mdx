@@ -108,7 +108,7 @@ Only the operator installs feed code. Keep credentials out of saved configuratio
 
 ## Offer a configurable type
 
-If clients should be able to start their own wheel checks, supply a [Pydantic](https://docs.pydantic.dev/) settings model and a factory. Use this server definition in place of the fixed `builds` instance in `wheels.py`.
+To let clients choose how often to check for wheels, register a `FeedType`. A [Pydantic](https://docs.pydantic.dev/) model validates each client’s settings and a factory builds a feed from them. In `wheels.py`, replace the `builds` and `server` assignments with the following code. Keep the call to `server.run` at the end.
 
 ```python
 from croncierge import FeedType
@@ -119,18 +119,31 @@ class Settings(BaseModel):
     seconds: int = Field(default=60, ge=5, le=3600)
 
 
-server = Croncierge("checks.db", feed_types=[
-    FeedType("wheels", Settings, lambda settings: WheelFeed("wheels", every=settings.seconds))
-])
+def build_wheels(settings: Settings) -> WheelFeed:
+    return WheelFeed("wheels", every=settings.seconds)
+
+
+wheel_type = FeedType("wheels", Settings, build_wheels, cadence_field="seconds")
+server = Croncierge("checks.db", feed_types=[wheel_type])
 ```
 
-Clients can discover `wheels` with [`list_feed_types`](/reference/tools#list_feed_types) and call `create_feed` with `{"name":"builds","type":"wheels","config":{"seconds":30}}`. A running producer can call `await self.get()` and `await self.list_events()` to inspect its own instance. The factory must be quick and free of side effects. Discovery can call it to inspect schemas. Do network and file access in `poll`.
+Restart the server. A client can now discover `wheels` with [`list_feed_types`](/reference/tools#list_feed_types) and ask for a check every 30 seconds.
+
+```json create_feed
+{"name": "builds", "type": "wheels", "config": {"seconds": 30}}
+```
+
+Subscribe to `feed.event` with `{"feeds":["builds"]}`. The client chooses the feed name (`builds`) and the factory supplies the interval (`every=settings.seconds`).
+
+Setting `cadence_field="seconds"` tells Croncierge to keep the checkpoint when a client changes only `seconds` with [`update_feed`](/reference/tools#update_feed). Use it only for a setting that affects how often you check the same source.
+
+Discovery can call the factory to inspect schemas. Keep it quick and free of side effects. Do file and network access in `poll`. A producer running in the server can call `await self.get()` and `await self.list_events()` to inspect its own instance. To run checks in [Dagster](/dagster#use-custom-python-feeds), register the factory there too.
 
 When a new version of a factory rejects saved settings, the feed becomes `unavailable`. Its history remains available while the operator corrects the configuration with `update_feed`.
 
 ## Run a single check
 
-An external scheduler can call `await builds.read(cursor)` to get one validated batch. To check a [built-in source](/catalog), pass its ID to `croncierge.get_feed`. For example, `croncierge.get_feed("fastmcp")` constructs a standalone [PyPI producer](/catalog/pypi). The server method `await server.get_feed("fastmcp")` looks up an existing feed by name.
+An external scheduler can call `await builds.read(cursor)` to get one validated batch. To check a [built-in source](/catalog), pass its ID to `croncierge.get_feed`. For example, `croncierge.get_feed("pypi/fastmcp", every="10m")` constructs a [PyPI producer](/catalog/pypi) with a ten-minute interval when attached to a server. Calling `read` directly performs a single check. The server method `await server.get_feed("releases")` looks up an existing feed by name.
 
 Leave the producer off the running server so there is only one checker. The external worker owns its checkpoint. It can [publish selected fields as a message](/subscriptions#publish-from-a-service) to a topic over MCP and save the next cursor after successful publication. Each call to `publish` creates a new event ID, so include a stable upstream key in the context if the worker might retry.
 

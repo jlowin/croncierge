@@ -1,0 +1,60 @@
+---
+title: "npm releases"
+description: "Receive a callback when a public npm package publishes a new stable version."
+---
+
+Croncierge checks the public npm registry every ten minutes by default. Supply the package name, including its scope if it has one. Both `typescript` and `@modelcontextprotocol/sdk` are valid names.
+
+## Subscribe to a package
+
+<Prompt description="Ask your agent for minor releases">
+Use Croncierge to check @modelcontextprotocol/sdk on npm every 10 minutes. Subscribe to minor releases and show me each new version with its publication date and npm link.
+</Prompt>
+
+On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"npm/@modelcontextprotocol/sdk"}`. If a feed already checks that package at the interval you want, use its name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed). Keep the scope in `config.package` and choose a local feed name without the `@` sign.
+
+```json create_feed
+{
+  "name": "mcp-sdk",
+  "type": "npm",
+  "config": {
+    "package": "@modelcontextprotocol/sdk",
+    "every": "10m"
+  }
+}
+```
+
+[Subscribe](/subscriptions) to `feed.event` by feed name. The `kinds` filter below selects minor releases. Omit it to include major and patch releases as well.
+
+```json feed.event
+{
+  "feeds": ["mcp-sdk"],
+  "kinds": ["minor"]
+}
+```
+
+## Release details
+
+The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) records [version 1.1.0](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.1.0) on January 3, 2025. Its `kind` is `minor`, so it matches this subscription. The agent can read the date from `payload.published_at` and link directly to `payload.url`.
+
+<Accordion title="Historical callback data">
+  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+
+  ```json data
+  {
+    "feed": "mcp-sdk",
+    "type": "npm.release",
+    "payload": {
+      "package": "@modelcontextprotocol/sdk",
+      "version": "1.1.0",
+      "kind": "minor",
+      "url": "https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.1.0",
+      "published_at": "2025-01-03T09:03:45.881000Z"
+    }
+  }
+  ```
+</Accordion>
+
+The first successful check records existing versions quietly. Subsequent checks report each newly published `X.Y.Z` version, including releases on older maintenance branches. Prereleases and versions with build metadata are excluded. Moving a tag such as `latest` to an existing version doesn’t produce a new event.

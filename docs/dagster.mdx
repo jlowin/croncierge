@@ -1,0 +1,81 @@
+---
+title: "Check feeds with Dagster"
+sidebarTitle: "Dagster"
+description: "Run periodic feed checks in a Dagster sensor and verify the results over MCP."
+---
+
+Croncierge checks feeds itself by default. If you already run Dagster, you can use a sensor to run periodic checks and inspect the results in Dagster. Croncierge still runs clocks, maintains upstream MCP subscriptions, and delivers events to clients.
+
+Run the sensor and one Croncierge server on the same machine. Both need write access to the same local SQLite file and its directory.
+
+## Try it locally
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and open three terminals in the same directory. Start the server first so it creates the database and registers the [FastMCP release feed](/catalog/pypi).
+
+```bash Terminal 1
+uvx croncierge \
+  --db "$PWD/.croncierge/feeds.db" \
+  --scheduler dagster \
+  --feed pypi/fastmcp
+```
+
+In the second terminal, set `CRONCIERGE_DB` to the absolute path of that database and start Dagster’s local webserver and daemon.
+
+```bash Terminal 2
+CRONCIERGE_DB="$PWD/.croncierge/feeds.db" \
+  uv run --no-project --isolated \
+  --with croncierge \
+  --with dagster==1.13.35 \
+  --with dagster-webserver==1.13.35 \
+  dagster dev -m croncierge.dagster
+```
+
+Open the URL Dagster prints and find the `croncierge_feeds` sensor. It starts enabled. The sensor checks feeds directly, so Dagster shows a **skipped** tick even when a check succeeds. Look for `1 due, 1 successful.` in the tick details.
+
+In the third terminal, check the result over MCP.
+
+```bash Terminal 3
+uv run --no-project \
+  --with croncierge fastmcp call \
+  http://127.0.0.1:8765/mcp \
+  get_feed name=pypi/fastmcp --json
+```
+
+Look in `structured_content`. After the first successful check, `check.status` is `ok` and `check.last_success_at` has a timestamp. The first check records the existing releases silently. The feed checks again after five minutes, so you’ll usually see `0 due, 0 successful.` between checks.
+
+## Keep checks running
+
+For an existing Dagster deployment, load the `croncierge.dagster` module as a code location. Set `CRONCIERGE_DB` in that environment and keep the daemon and sensor running.
+
+Each evaluation checks up to 16 due feeds. Dagster waits at least 15 seconds between evaluations. A feed becomes eligible at its own interval and may wait longer if other checks are still running or more than 16 feeds are due.
+
+With `--scheduler dagster`, periodic checks stop if the sensor stops. To switch back, stop the sensor and restart Croncierge with `--scheduler local`, the same database, and the same `--feed` options. Checks resume from the saved checkpoints.
+
+## Use custom Python feeds
+
+The bundled sensor understands [built-in sources](/catalog). For a [custom feed type](/feeds#offer-a-configurable-type), register the same trusted factory in the server and in your own Dagster code location.
+
+Stop the wheel example’s local server if it’s running. In `wheels.py`, move the server definition inside the existing main guard and set `scheduler="dagster"`. This lets Dagster import `wheel_type` without starting another server.
+
+```python
+if __name__ == "__main__":
+    server = Croncierge("checks.db", scheduler="dagster", feed_types=[wheel_type])
+    server.run(transport="http", host="127.0.0.1", port=8766)
+```
+
+Save the sensor in `wheel_checks.py` beside `wheels.py`.
+
+```python wheel_checks.py
+from dagster import Definitions
+
+from croncierge.dagster import feed_sensor
+from wheels import wheel_type
+
+defs = Definitions(sensors=[feed_sensor(feed_types=[wheel_type])])
+```
+
+In your Python package’s root directory, start the server with `uv run --no-project --with croncierge python wheels.py`. In the Dagster command above, set `CRONCIERGE_DB="$PWD/checks.db"` and use `-m wheel_checks`. Run both from the same directory so the sensor can read `dist/`.
+
+On port `8766`, reuse `builds` if you already created it in `checks.db`. Otherwise, send the [wheel feed request](/feeds#offer-a-configurable-type). Wait for [`get_feed`](/reference/tools#get_feed) to show `check.status` as `ok` so the sensor has recorded the existing wheels. Start a listener with `uvx croncierge listen builds --url http://127.0.0.1:8766/mcp`. Once it’s ready, run `uv build --wheel` in another terminal. The next check reports the new build.
+
+For fixed Python feeds, supply matching polling instances through `feeds=` on both sides. The sensor runs `poll` outside the server, so use the supplied cursor to track progress.

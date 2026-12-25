@@ -1,6 +1,6 @@
 # FastMCP releases
 
-The [FastMCP feed](../../src/croncierge/releases.py) tracks stable releases on PyPI. Its first check records the existing versions. Every five minutes thereafter, it emits a single `pypi.release` event for each new version, even if PyPI lists several distributions for that version. The feed ignores prereleases and yanked files.
+The [FastMCP feed](../../src/croncierge/releases.py) tracks stable releases on PyPI. Its first check records the existing versions. By default, it checks every five minutes and emits one `pypi.release` event for each new stable version, even if PyPI lists several distributions for that version. The feed ignores prereleases and yanked files.
 
 ## Configuration
 

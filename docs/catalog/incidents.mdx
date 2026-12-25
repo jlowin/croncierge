@@ -5,24 +5,33 @@ description: "Follow updates on a service’s status page or ask for a callback 
 
 import Services from '/snippets/catalog/incidents.mdx'
 
-Croncierge checks each selected status page every two minutes. The first successful check records existing updates. A later check can report several updates for one incident, including both the initial investigation and its resolution.
+Croncierge checks each selected status page every two minutes by default. The first successful check records existing updates. A later check can report several updates for one incident, including both the initial investigation and its resolution.
 
 ## Services
 
+Use the part after `status/` as the service name. For example, the source ID `status/github` corresponds to `"service": "github"`.
+
 <Services />
+
+For another service that publishes incidents through Statuspage, an operator can [approve its origin](/catalog/web#allow-a-site) and you can [follow it by URL](/catalog/web#add-a-statuspage-site).
 
 ## Subscribe to a service
 
-On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the status page. For GitHub, pass `{"query":"status/github"}`. If a feed already exists, use its name in the subscription below.
+<Prompt description="Ask your agent for resolutions only">
+Subscribe to GitHub incident resolutions through Croncierge. Tell me which incident GitHub resolved, when it was resolved in UTC, and where I can read the report.
+</Prompt>
 
-Otherwise call [`create_feed`](/reference/tools#create_feed) with the service’s source ID in `config.source` and a name for the feed.
+On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the status page. For GitHub, pass `{"query":"status/github"}`. If a feed already checks this source at the interval you want, use its name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed) with the service name in `config.service`. You can change the [check interval](/catalog#change-the-interval) later without losing your place. Changing the service starts a new baseline.
 
 ```json create_feed
 {
   "name": "github-status",
-  "type": "catalog",
+  "type": "incidents",
   "config": {
-    "source": "status/github"
+    "service": "github",
+    "every": "2m"
   }
 }
 ```
@@ -40,8 +49,30 @@ The `kinds` filter matches the status on each update. Choose one or more of `inv
 
 ## Incident details
 
-The [callback](/reference/event) has `data.type` set to `status.incident`. In `data.payload`, `feed` identifies the status page, `kind` gives the reported status, and `occurred_at` gives the time the service posted the update. The incident’s `title` and `url` link the update to the service’s report.
+GitHub marked [Incident with Webhooks](https://www.githubstatus.com/incidents/3frb6d8ttxj6) resolved at 21:00 UTC on December 13, 2026. An update marked `monitoring` would have stayed in the feed, but only the `resolved` update reaches this subscriber. Its `payload.occurred_at` gives the time GitHub posted the resolution.
 
-Use `details.incident_id` to group updates for one incident and `details.update_id` to identify a particular update. Only an explicit update from the service can mark an incident resolved. An incident can disappear from the page without a resolution.
+Use `payload.details.incident_id` to group updates for one incident and `payload.details.update_id` to identify a particular update. An incident can disappear from the page without a resolution.
+
+<Accordion title="Historical callback data">
+  This is the `data` object of a [`feed.event` callback](/reference/event) for that historical record.
+
+  ```json data
+  {
+    "feed": "github-status",
+    "type": "status.incident",
+    "payload": {
+      "feed": "status/github",
+      "kind": "resolved",
+      "title": "Incident with Webhooks",
+      "url": "https://www.githubstatus.com/incidents/3frb6d8ttxj6",
+      "occurred_at": "2026-12-13T21:00:32.457000Z",
+      "details": {
+        "incident_id": "3frb6d8ttxj6",
+        "update_id": "0p8fzytsdbbb"
+      }
+    }
+  }
+  ```
+</Accordion>
 
 Status pages keep a limited history. A long outage can hide updates, and a backdated update older than the latest one already seen can be skipped.
