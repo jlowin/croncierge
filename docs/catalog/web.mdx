@@ -10,7 +10,7 @@ Use these requests with an agent [connected to Croncierge](/quickstart#connect-y
 ## Check an HTTP status
 
 <Prompt description="GitHub’s status endpoint">
-Check https://www.githubstatus.com/api/v2/status.json every two minutes. Tell me when it stops returning HTTP 200 and when it recovers. Include the response code if available.
+Check `https://www.githubstatus.com/api/v2/status.json` every two minutes. Tell me when it stops returning HTTP 200 and when it recovers. Include the response code if available.
 </Prompt>
 
 The first check stays quiet even if the endpoint is down. If the response later changes from 200 to 503, you’ll hear about the failure once. Another 503 stays quiet. You’ll hear again when the response returns to 200.
@@ -42,7 +42,7 @@ The first check stays quiet even if the endpoint is down. If the response later 
 ## Compare a JSON field
 
 <Prompt description="GitHub service health">
-Check the status indicator at https://www.githubstatus.com/api/v2/status.json and let me know when GitHub reports any service impact and when it returns to normal.
+Check the status indicator at `https://www.githubstatus.com/api/v2/status.json` and let me know when GitHub reports any service impact and when it returns to normal.
 </Prompt>
 
 GitHub uses `"none"` for normal service. After the first check, a change to `"minor"` triggers an alert. A further change to `"major"` stays quiet because the service is still affected. You’ll get a recovery alert when the indicator returns to `"none"`.
@@ -74,7 +74,7 @@ GitHub uses `"none"` for normal service. After the first check, a change to `"mi
 ## Add a Statuspage site
 
 <Prompt description="Twilio incidents">
-Check https://status.twilio.com every ten minutes. Let me know when Twilio starts investigating an incident and when it marks one resolved. Include a link to the report.
+Check `https://status.twilio.com` every ten minutes. Let me know when Twilio starts investigating an incident and when it marks one resolved. Include a link to the report.
 </Prompt>
 
 Use this for a Statuspage site outside the [built-in list](/catalog/incidents#services). Croncierge skips existing updates on the first check. If Twilio is already investigating a problem, you can still hear when it’s resolved.

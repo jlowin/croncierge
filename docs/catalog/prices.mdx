@@ -3,10 +3,10 @@ title: "Product prices"
 description: "Get an alert when the price of an item in your operator’s catalog crosses a limit."
 ---
 
-Once your operator has [connected a price source](#connect-a-price-source), replace `[product ID]` with the ID from that catalog.
+Once your operator has [connected a price source](#connect-a-price-source), replace `YOUR-PRODUCT-ID` with the ID from that catalog.
 
 <Prompt description="Price drop">
-Let me know when the price of [product ID] drops below 50 USD. Include the new price.
+Let me know when the price of YOUR-PRODUCT-ID drops below 50 USD. Include the new price.
 </Prompt>
 
 Croncierge checks every five minutes by default. The first price sets the starting point silently, even if it’s already below 50 USD. A drop from 50 to 49 triggers an alert. Further drops stay quiet until a check sees a price of 50 or more.
