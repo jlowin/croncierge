@@ -1,0 +1,47 @@
+---
+title: "Service incidents"
+description: "Follow updates on a service’s status page or ask for a callback only when an incident is resolved."
+---
+
+import Services from '/snippets/catalog/incidents.mdx'
+
+Croncierge checks each selected status page every two minutes. The first successful check records existing updates. A later check can report several updates for one incident, including both the initial investigation and its resolution.
+
+## Services
+
+<Services />
+
+## Subscribe to a service
+
+On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the status page. For GitHub, pass `{"query":"status/github"}`. If a feed already exists, use its name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed) with the service’s source ID in `config.source` and a name for the feed.
+
+```json create_feed
+{
+  "name": "github-status",
+  "type": "catalog",
+  "config": {
+    "source": "status/github"
+  }
+}
+```
+
+[Subscribe](/subscriptions) to `feed.event` with a filter for resolutions.
+
+```json feed.event
+{
+  "feeds": ["github-status"],
+  "kinds": ["resolved"]
+}
+```
+
+The `kinds` filter matches the status on each update. Choose one or more of `investigating`, `identified`, `monitoring`, `resolved`, and `postmortem`. Omit `kinds` to receive every update, including multiple updates with the same status.
+
+## Incident details
+
+The [callback](/reference/event) has `data.type` set to `status.incident`. In `data.payload`, `feed` identifies the status page, `kind` gives the reported status, and `occurred_at` gives the time the service posted the update. The incident’s `title` and `url` link the update to the service’s report.
+
+Use `details.incident_id` to group updates for one incident and `details.update_id` to identify a particular update. Only an explicit update from the service can mark an incident resolved. An incident can disappear from the page without a resolution.
+
+Status pages keep a limited history. A long outage can hide updates, and a backdated update older than the latest one already seen can be skipped.

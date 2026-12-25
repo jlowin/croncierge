@@ -1,0 +1,42 @@
+---
+title: "GitHub releases"
+description: "Receive the tag and release link when a repository publishes a GitHub release."
+---
+
+import Repositories from '/snippets/catalog/github.mdx'
+
+Croncierge checks [GitHub Releases](https://docs.github.com/en/rest/releases/releases#list-releases) every 20 minutes. The first successful check records existing releases. Later checks announce newly published releases. Drafts, prereleases, and tags without a release are excluded.
+
+## Repositories
+
+<Repositories />
+
+## Subscribe to a repository
+
+On a [running server](/quickstart), use [`list_catalog`](/reference/tools#list_catalog) to find the repository. For uv, pass `{"query":"astral-sh/uv"}`. If a feed already exists, use its name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed) with the repository’s source ID in `config.source` and a name for the feed.
+
+```json create_feed
+{
+  "name": "uv",
+  "type": "catalog",
+  "config": {
+    "source": "github/astral-sh/uv"
+  }
+}
+```
+
+[Subscribe](/subscriptions) to `feed.event` using the feed name. The feed name alone selects every release from this repository. All of them have `kind` set to `release`.
+
+```json feed.event
+{"feeds": ["uv"]}
+```
+
+## Release details
+
+In a [GitHub release callback](/reference/event#github-release), `data.type` is `github.release` and `data.feed` is the name you chose. The payload keeps the source ID in `data.payload.feed`.
+
+The payload also includes `kind`, `title`, `url`, and `occurred_at`, the time GitHub published the release. The `details` object contains `repository`, `tag`, and GitHub’s numeric `release_id`. Editing a release with the same ID produces no new callback.
+
+Each check reads the first 15 results from GitHub. A burst of releases or an outage can push a release outside that window. Croncierge also skips backdated entries older than the latest release it has seen. GitHub [shares anonymous request limits by IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), so other traffic can delay a check.

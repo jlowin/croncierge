@@ -1,6 +1,5 @@
 ---
 title: "Build a feed in Python"
-sidebarTitle: "Python feeds"
 description: "Attach feeds to a server, run a periodic check, or forward events from another MCP server."
 ---
 
@@ -39,18 +38,6 @@ The original entry in `engineering` expires after an hour. Its copy in `on-call`
 Run the server to start clocks, periodic checks, upstream subscriptions and delivery. Feed logic runs once per active feed regardless of how many clients are listening. Reopen the same database to recover saved settings and progress. A declaration initializes a new feed once. Reattaching a saved clock preserves its next deadline and any snooze. Use `await handoff.update(config={"when": "0 10 * * 1-5"})` to change its time. Attach Python producers again when restarting so the server has their implementation.
 
 `await server.get_feed("on-call")` returns a handle to the saved feed. If someone deletes it and reuses its name, retrieve a new handle. The original handle cannot read or change the replacement. When attaching an inbox, Croncierge also checks that each source object still refers to the same saved feed. A string such as `sources=["engineering"]` selects the feed by name.
-
-## FastMCP releases
-
-Start Croncierge with the built-in [FastMCP release feed](/catalog) enabled.
-
-```bash
-uvx croncierge --feed fastmcp
-```
-
-A client connected to `http://127.0.0.1:8765/mcp` can subscribe to `feed.event` with `{"feeds":["fastmcp"],"kinds":["major","minor"]}` to receive major and minor releases.
-
-The first successful check records the stable versions already on PyPI. Each subsequent check emits one `pypi.release` per new stable version, including patches on maintenance branches. Omit `kinds` for all stable releases. The server checks the [PyPI Simple API](https://docs.pypi.org/api/index-api/) every five minutes. Caching and network delays can add time.
 
 ## Write a feed
 
@@ -143,7 +130,7 @@ When a new version of a factory rejects saved settings, the feed becomes `unavai
 
 ## Run a single check
 
-An external scheduler can call `await builds.read(cursor)` to get one validated batch. For a built-in source, use `croncierge.get_feed("fastmcp")` to construct a standalone producer. The server method `await server.get_feed("fastmcp")` looks up an existing feed by name.
+An external scheduler can call `await builds.read(cursor)` to get one validated batch. To check a [built-in source](/catalog), pass its ID to `croncierge.get_feed`. For example, `croncierge.get_feed("fastmcp")` constructs a standalone [PyPI producer](/catalog/pypi). The server method `await server.get_feed("fastmcp")` looks up an existing feed by name.
 
 Leave the producer off the running server so there is only one checker. The external worker owns its checkpoint. It can [publish selected fields as a message](/subscriptions#publish-from-a-service) to a topic over MCP and save the next cursor after successful publication. Each call to `publish` creates a new event ID, so include a stable upstream key in the context if the worker might retry.
 

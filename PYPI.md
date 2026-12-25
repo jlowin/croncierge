@@ -14,7 +14,7 @@ With Croncierge, an agent can specify what it’s waiting for and end its turn. 
 | [Schedule wake-ups](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) | Set a one-time alarm, repeat at a fixed interval, or use a cron schedule in a specific time zone. |
 | [Send messages between agents](https://github.com/jlowin/croncierge/blob/main/docs/subscriptions.mdx#receive-a-message) | Delegate work to another agent and receive the result later without keeping a tool call open. |
 | [Collect events in an inbox](https://github.com/jlowin/croncierge/blob/main/docs/inboxes.mdx) | Save messages and alerts from several feeds for later review by a human or agent. |
-| [Subscribe to external feeds](https://github.com/jlowin/croncierge/blob/main/docs/catalog.mdx) | Follow software releases and service incidents across multiple sources with one subscription. |
+| [Subscribe to external feeds](https://github.com/jlowin/croncierge/blob/main/feeds/README.md) | Follow software releases and service incidents across multiple sources with one subscription. |
 
 ## Installation
 
@@ -30,7 +30,7 @@ The default endpoint is `http://127.0.0.1:8765/mcp` over Streamable HTTP. Severa
 
 Every callback comes from a **feed**, a named source of events.
 
-An agent waiting for the next FastMCP release can set a [clock](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog.mdx#follow-fastmcp-releases), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+An agent waiting for the next FastMCP release can set a [clock](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog/pypi.mdx#subscribe-to-a-package), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
 
 Agents call `create_feed` to set a clock, open a topic for messages, or start a [built-in integration](https://github.com/jlowin/croncierge/tree/main/feeds). An aggregate feed collects events from several sources. The [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) lets developers add their own sources.
 

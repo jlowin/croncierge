@@ -27,9 +27,19 @@
         "pages": [
           "subscriptions",
           "schedules",
-          "inboxes",
-          "catalog",
-          "feeds"
+          "inboxes"
+        ]
+      },
+      {
+        "group": "Feeds",
+        "icon": "rss",
+        "root": "catalog",
+        "expanded": true,
+        "pages": [
+          "catalog/pypi",
+          "catalog/github",
+          "catalog/incidents",
+          "catalog/earthquakes"
         ]
       },
       {
@@ -46,7 +56,8 @@
         "icon": "book",
         "pages": [
           "reference/tools",
-          "reference/event"
+          "reference/event",
+          "feeds"
         ]
       }
     ]

@@ -1,0 +1,42 @@
+---
+title: "USGS earthquakes"
+description: "Receive a callback when the U.S. Geological Survey reports an earthquake of magnitude 4.5 or greater."
+---
+
+import Earthquakes from '/snippets/catalog/earthquakes.mdx'
+
+Croncierge checks the [USGS worldwide earthquake feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) every two minutes. The first successful check records existing earthquakes. Later checks report newly observed earthquakes once per USGS event ID. A revision to an existing report produces no additional callback.
+
+## Source ID
+
+<Earthquakes />
+
+## Subscribe to earthquake reports
+
+On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"earthquakes"}`. If a feed already exists, use its name in the subscription below.
+
+Otherwise call [`create_feed`](/reference/tools#create_feed) with the USGS source ID in `config.source` and a name for the feed.
+
+```json create_feed
+{
+  "name": "quakes",
+  "type": "catalog",
+  "config": {
+    "source": "earthquakes/4.5"
+  }
+}
+```
+
+[Subscribe](/subscriptions) to `feed.event` with the feed name.
+
+```json feed.event
+{"feeds": ["quakes"]}
+```
+
+Every report has `kind` set to `earthquake`. The source fixes the threshold at magnitude 4.5. For a higher threshold, the receiving client can check `data.payload.details.magnitude`.
+
+## Report details
+
+The [callback](/reference/event) has `data.type` set to `usgs.earthquake`. In `data.payload`, `feed` identifies the source and `occurred_at` gives the time of the earthquake. The payload also includes `kind`, `title`, `url`, and a `details` object with the USGS `id`, `magnitude`, and `place`. The place can be null.
+
+The USGS feed covers the past day. An earthquake can drop out of that window while the server is offline. Use official emergency alerts for safety decisions.

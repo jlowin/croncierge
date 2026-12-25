@@ -16,4 +16,4 @@ An MCP client connected to `http://127.0.0.1:8765/mcp` can subscribe to `feed.ev
 {"feeds":["fastmcp"],"kinds":["major","minor"]}
 ```
 
-Omitting `kinds` includes patch releases. The event’s `data.payload` contains the project, version, release kind, publication time, and PyPI URL. The [catalog guide](../../docs/catalog.mdx) covers discovery and configuration through MCP.
+Omitting `kinds` includes patch releases. The event’s `data.payload` contains the project, version, release kind, publication time, and PyPI URL. The [PyPI guide](../../docs/catalog/pypi.mdx#subscribe-to-a-package) shows how to start the same feed through MCP.

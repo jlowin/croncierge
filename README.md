@@ -34,7 +34,7 @@ With Croncierge, an agent can specify what it’s waiting for and end its turn. 
 | [Schedule wake-ups](docs/schedules.mdx) | Set a one-time alarm, repeat at a fixed interval, or use a cron schedule in a specific time zone. |
 | [Send messages between agents](docs/subscriptions.mdx#receive-a-message) | Delegate work to another agent and receive the result later without keeping a tool call open. |
 | [Collect events in an inbox](docs/inboxes.mdx) | Save messages and alerts from several feeds for later review by a human or agent. |
-| [Subscribe to external feeds](docs/catalog.mdx) | Follow software releases and service incidents across multiple sources with one subscription. |
+| [Subscribe to external feeds](feeds/README.md) | Follow software releases and service incidents across multiple sources with one subscription. |
 
 ## Getting started
 
@@ -58,7 +58,7 @@ The [event viewer](docs/inspect.mdx) in the source checkout traces a callback ac
 
 Croncierge is an open-source event broker built with [FastMCP](https://gofastmcp.com/docs/servers/events). Each callback comes from a **feed**, a named source of events. Agents use [MCP tools](docs/reference/tools.mdx) to create feeds and publish messages. Their hosts [subscribe](docs/subscriptions.mdx) to the events they want to receive.
 
-An agent waiting for the next FastMCP release can set a [clock](docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](docs/catalog.mdx#follow-fastmcp-releases), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+An agent waiting for the next FastMCP release can set a [clock](docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](docs/catalog/pypi.mdx#subscribe-to-a-package), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
 
 Both callbacks arrive as [`feed.event`](docs/reference/event.mdx), so a single subscription can cover a mix of clocks, messages, and external feeds. The [Python API](docs/feeds.mdx) lets developers add new sources or forward events from another MCP server.
 

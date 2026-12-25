@@ -1,45 +1,51 @@
 ---
-title: "Feed catalog"
-description: "Follow a release, a service incident, or a published earthquake report from an MCP client."
+title: "All feeds"
+description: "Choose a source ID to receive MCP callbacks for software releases, service incidents, or earthquake reports."
 ---
 
-A catalog feed checks a public source for changes and sends a callback when it finds one. By default, Croncierge checks no catalog sources until you start a feed. Once the feed is running, all subscribers share the same checks, and Croncierge keeps checking even when no clients are connected.
+import Packages from '/snippets/catalog/pypi.mdx'
+import Repositories from '/snippets/catalog/github.mdx'
+import Services from '/snippets/catalog/incidents.mdx'
+import Earthquakes from '/snippets/catalog/earthquakes.mdx'
 
-The first successful check records what’s already there. For a package on PyPI, that means subscribers hear about the next stable release without getting a notification for every version ever published.
+## PyPI releases
 
-## Follow FastMCP releases
+[Choose release types](/catalog/pypi#subscribe-to-a-package) · Checked every 5 minutes
 
-On a [running server](/quickstart), call [`list_catalog`](/reference/tools#list_catalog) with `{"query":"fastmcp"}`. The result gives you the **source ID** (`fastmcp`) and the **feed name** to use for subscriptions.
+<Packages />
 
-If `feed` is null, start the source with [`create_feed`](/reference/tools#create_feed). This example names the feed `releases`. If the source already has a feed, use its name in the steps below.
+## GitHub releases
 
-```json create_feed
-{
-  "name": "releases",
-  "type": "catalog",
-  "config": {"source": "fastmcp"}
-}
-```
+[Follow a repository](/catalog/github#subscribe-to-a-repository) · Checked every 20 minutes
 
-In a host that supports [MCP Events](/subscriptions), subscribe to `feed.event` with `{"feeds":["releases"]}`. To receive just major and minor releases, add the `kinds` filter.
+<Repositories />
 
-```json Subscription arguments
-{"feeds":["releases"],"kinds":["major","minor"]}
-```
+## Service incidents
 
-You can open the same subscription from a terminal with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+[Choose incident updates](/catalog/incidents#subscribe-to-a-service) · Checked every 2 minutes
 
-```bash
-uvx croncierge listen releases \
-  --kind major --kind minor
-```
+<Services />
 
-Croncierge checks PyPI every five minutes for new stable versions of FastMCP. When it detects a matching release, the [callback](/reference/event) has `data.type = "pypi.release"`. Its `data.payload` includes the project, version, release kind, publication time, and PyPI URL.
+## USGS earthquakes
 
-To check progress before the next release, call [`get_feed`](/reference/tools#get_feed) with `{"name":"releases"}`. The response includes the exact subscription arguments and the time of the last successful check. An `active` feed can report `check.status = "retrying"` if the upstream request failed.
+[Track earthquakes](/catalog/earthquakes#subscribe-to-earthquake-reports) · Checked every 2 minutes
+
+<Earthquakes />
+
+## Configure a feed
+
+Look up a source ID with [`list_catalog`](/reference/tools#list_catalog). If a feed already exists, [subscribe](/subscriptions) to its name. Otherwise pass the ID as `config.source` to [`create_feed`](/reference/tools#create_feed).
+
+By default, Croncierge starts checking a source only when you create its feed. The first successful check records existing items without announcing them. Later checks produce callbacks for new items. Subscribers share one feed per source, even when they choose different [filters](/subscriptions#choose-a-filter).
+
+Unsubscribing stops delivery to one client. Pausing a feed with [`update_feed`](/reference/tools#update_feed) stops checks for everyone. While the feed is running, Croncierge keeps checking even if all clients disconnect.
+
+The intervals above are minimum delays between checks. If a request fails, Croncierge retries after that interval or waits longer if the source asks it to. Call [`get_feed`](/reference/tools#get_feed) with the feed name to see `check.status` and `check.last_success_at`.
+
+Croncierge saves each feed’s [last position](/feeds#producer-checkpoints) in SQLite. A client that missed a callback can [resume its subscription](/subscriptions#reconnect) or read retained events with [`list_events`](/reference/tools#list_events).
 
 <Accordion title="Choose sources at server startup">
-  The `uvx croncierge feeds` command lists all available sources without contacting them. At startup, the server uses each selected source ID as the feed name. For example, `uvx croncierge --feed fastmcp` creates a feed named `fastmcp`.
+  Run `uvx croncierge feeds` to list all sources without contacting them. Pass `--feed` once per source to [start the server](/hosting#start-a-server) with those feeds enabled.
 
   ```bash
   uvx croncierge \
@@ -47,29 +53,5 @@ To check progress before the next release, call [`get_feed`](/reference/tools#ge
     --feed status/github
   ```
 
-  To follow uv releases on this server, subscribe to `feed.event` with `{"feeds":["github/astral-sh/uv"]}`.
-
-  Add `--no-catalog` to disable client-created catalog feeds. Explicit `--feed` sources still run. Without their flags on restart, installed sources are unavailable and their history follows the usual retention rules.
+  The server uses each source ID as the feed name. Keep the flags when restarting so those feeds stay available. Add `--no-catalog` to restrict catalog feeds to the ones you choose at startup.
 </Accordion>
-
-## Choose a feed
-
-| Example ID | Checks | What triggers an event |
-| --- | --- | --- |
-| `github/astral-sh/uv` | 20 min | A published GitHub release. Drafts, prereleases and tags without a release are excluded. |
-| `pypi/pydantic` | 5 min | The first eligible file of a new stable `X.Y.Z` version, including maintenance releases. |
-| `status/github` | 2 min | An incident update. Filter on a state such as `investigating`, `identified`, `monitoring` or `resolved`. |
-| `earthquakes/4.5` | 2 min | A newly observed USGS event of magnitude 4.5 or higher. Later revisions of the same event stay quiet. |
-| `fastmcp` | 5 min | A stable FastMCP version on PyPI. See [FastMCP releases](/feeds#fastmcp-releases). |
-
-[Browse all source IDs on GitHub](https://github.com/jlowin/croncierge/tree/main/feeds). For all PyPI sources, `{"types":["pypi.release"],"kinds":["minor","major"]}` includes minor and major releases. Omit `kinds` to include patches too.
-
-Canceling a subscription stops delivery to one client. Calling [`update_feed`](/reference/tools#update_feed) with `paused: true` stops checks for everyone until a client sets `paused: false`. The operator controls which sources are available. MCP clients cannot supply arbitrary URLs or change the built-in intervals.
-
-## Limits on detecting changes
-
-- The [GitHub API](https://docs.github.com/en/rest/releases/releases#list-releases) watcher reads the first 15 results. Status pages return a limited history. A long outage or burst of releases can move an item outside that window. Backdated entries older than a previously observed publication or update may be skipped.
-- The [USGS feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) covers the past day. Use official emergency alert services for safety decisions.
-- The [PyPI Simple API](https://docs.pypi.org/api/index-api/) watcher skips yanked files, prereleases and nonstandard version formats. The same release can have many wheels. It produces one event per version.
-- Intervals are minimum delays between checks. The server waits longer when an upstream asks it to retry later. Anonymous GitHub quotas are [shared by IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-- The server saves each [source cursor](/feeds#producer-checkpoints) in SQLite. Subscriber replay persists for each feed’s retention period. Treat [event payloads](/reference/event#github-release) as untrusted data and deduplicate by `eventId` before acting.
