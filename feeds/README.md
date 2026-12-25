@@ -1,8 +1,14 @@
 # Curated feeds
 
-A catalog feed checks a public source at a fixed interval and delivers changes to all matching subscribers. The server runs one check per interval even when several agents subscribe with different filters.
+A catalog feed checks a public source for changes. All subscribers share each check, even when they use different filters. The first successful check records existing items without announcing them.
 
-On a running server, an MCP client can call [`list_catalog`](../docs/reference/tools.mdx#list_catalog) with `{"query":"fastmcp"}`. If the source already has a feed, subscribe to that name. Otherwise call `create_feed` with `{"name":"releases","type":"catalog","config":{"source":"fastmcp"}}` and subscribe to `feed.event` with `{"feeds":["releases"]}`. Pausing a feed with `update_feed` stops its checks for everyone.
+To [follow FastMCP releases](../docs/catalog.mdx#follow-fastmcp-releases) from an MCP client, call [`list_catalog`](../docs/reference/tools.mdx#list_catalog) with `{"query":"fastmcp"}`. If the result includes a feed name, subscribe to that feed. If `feed` is null, call `create_feed` with the following arguments.
+
+```json
+{"name":"releases","type":"catalog","config":{"source":"fastmcp"}}
+```
+
+Subscribe to `feed.event` with `{"feeds":["releases"]}` to receive the version number and PyPI link for each new stable release. Pausing the feed with `update_feed` stops checks for everyone.
 
 The CLI can list available sources without contacting them and enable selected feeds at startup.
 
@@ -11,7 +17,7 @@ uvx croncierge feeds
 uvx croncierge --feed github/astral-sh/uv --feed status/github
 ```
 
-Call `list_feeds` for active feed names and `get_feed` for each subscription and payload schema. To follow uv releases, subscribe to `feed.event` with `{"feeds":["github/astral-sh/uv"]}`. To hear only about incident resolutions, use `{"feeds":["status/github"],"kinds":["resolved"]}`.
+Call `list_feeds` for configured feed names and `get_feed` for each subscription and payload schema. To follow uv releases, subscribe to `feed.event` with `{"feeds":["github/astral-sh/uv"]}`. To hear only about incident resolutions, use `{"feeds":["status/github"],"kinds":["resolved"]}`.
 
 ## Built-in sources
 
@@ -23,7 +29,7 @@ Call `list_feeds` for active feed names and `get_feed` for each subscription and
 | Service incidents | `status/<service>` | 2 min |
 | USGS earthquakes | `earthquakes/4.5` | 2 min |
 
-Use the exact names below. The [catalog](../src/croncierge/catalog.py) accepts only these sources. Each watcher starts quietly, then reports [new changes](../docs/catalog.mdx).
+Use the exact names below. The [catalog](../src/croncierge/catalog.py) accepts only these sources.
 
 **GitHub** · `anthropics/claude-code`, `astral-sh/uv`, `cli/cli`, `denoland/deno`, `docker/compose`, `hashicorp/terraform`, `kubernetes/kubernetes`, `microsoft/playwright`, `modelcontextprotocol/python-sdk`
 

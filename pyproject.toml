@@ -1,7 +1,7 @@
 [project]
 name = "croncierge"
 version = "0.1.0"
-description = "An MCP-native event broker for AI agents."
+description = "Simple callbacks for AI agents."
 readme = "PYPI.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -19,7 +19,7 @@ dependencies = [
 
 [project.urls]
 Source = "https://github.com/jlowin/croncierge"
-Documentation = "https://github.com/jlowin/croncierge/tree/main/docs"
+Documentation = "https://croncierge.mintlify.site"
 Issues = "https://github.com/jlowin/croncierge/issues"
 Changelog = "https://github.com/jlowin/croncierge/releases"
 

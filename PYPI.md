@@ -2,7 +2,11 @@
 
 **Wake-up calls for agents.**
 
-**Croncierge is an open-source, MCP-native event broker for AI agents.** It tracks deadlines, accepts messages, and monitors external sources. Subscribers receive updates asynchronously through [MCP Events](https://modelcontextprotocol.io/extensions/events/overview), so agents can wait for new information without spending tokens on repeated checks.
+**Croncierge** is a simple way for AI agents to request a callback at a particular time or when something happens.
+
+Agents often need to wait for something, whether that’s a CI run that hasn’t finished, a new version of a software package, or a reply from another agent. Without a way to be notified, they either sit in a polling loop or stop and rely on you to prompt them again.
+
+With Croncierge, an agent can specify what it’s waiting for and end its turn. When the time comes or the information arrives, Croncierge sends a callback to the agent’s host over [MCP Events](https://modelcontextprotocol.io/extensions/events/overview) so the agent can pick up where it left off.
 
 | Use case | What an agent can do |
 | --- | --- |
@@ -24,9 +28,13 @@ The default endpoint is `http://127.0.0.1:8765/mcp` over Streamable HTTP. Severa
 
 ## Feeds and subscriptions
 
-A **feed** is a named source of events. The `create_feed` tool supports clocks, topics for published messages, [built-in integrations](https://github.com/jlowin/croncierge/tree/main/feeds), and aggregates that collect events from other feeds. A [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) supports custom producers.
+Every callback comes from a **feed**, a named source of events.
 
-Croncierge uses [FastMCP](https://gofastmcp.com/docs/servers/events) to deliver all of these events through `feed.event`. A subscription can filter by feed, event type, or kind. The `get_feed` tool returns the subscription arguments and payload schemas for a feed.
+An agent waiting for the next FastMCP release can set a [clock](https://github.com/jlowin/croncierge/blob/main/docs/schedules.mdx) for an hour from now with the note “Check PyPI.” Or it can subscribe to the [FastMCP release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog.mdx#follow-fastmcp-releases), which checks PyPI every five minutes. When it detects a new stable release, the callback carries the version number and a link to the release.
+
+Agents call `create_feed` to set a clock, open a topic for messages, or start a [built-in integration](https://github.com/jlowin/croncierge/tree/main/feeds). An aggregate feed collects events from several sources. The [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) lets developers add their own sources.
+
+Croncierge is an open-source event broker built with [FastMCP](https://gofastmcp.com/docs/servers/events). It delivers all these callbacks through `feed.event`, so a single subscription can follow several feeds. The `get_feed` tool returns the subscription arguments and payload schemas for a feed.
 
 The command below opens a push subscription to a feed named `reviews` and exits after one event. A subscription can start before the feed exists.
 

@@ -1,10 +1,10 @@
 ---
-title: "MCP events"
+title: "MCP Events"
 sidebarTitle: "Events"
-description: "Read a feed.event, discover the payload type, and handle retries and gaps."
+description: "Identify the feed that sent a callback, read its data, and handle retries and gaps."
 ---
 
-Croncierge advertises one MCP event, `feed.event`. A subscriber can follow one feed, several feeds, or all of them without learning every type a producer may emit. Use [subscription arguments](/subscriptions#choose-a-filter) to narrow the stream.
+Croncierge delivers every callback under one MCP event name, `feed.event`. A client can [subscribe to several feeds](/subscriptions#choose-a-filter) at once and use `data.type` to tell a clock firing from a message or a software release. The corresponding note, message, or release details are in `data.payload`.
 
 | Field | Meaning |
 | --- | --- |

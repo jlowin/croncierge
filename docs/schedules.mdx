@@ -1,12 +1,14 @@
 ---
-title: "Clock feeds"
+title: "Scheduled callbacks"
 sidebarTitle: "Schedules"
 description: "Choose between a delay, a local time, a fixed interval, and a calendar rule."
 ---
 
-A clock feed emits `clock.fired` at each deadline. Choose an interval for **elapsed time** and cron for **local time**. A check every 24 hours stays evenly spaced. A daily report at 09:00 stays at nine when daylight saving time changes.
+A **clock** is a feed that sends a callback at a time you choose, once or on a recurring schedule. Each [`clock.fired` event](/reference/event#clock-firing) includes the scheduled time and any note or context the caller saved with the clock.
 
-All four examples use [`create_feed`](/reference/tools#create_feed). Set `preview` to `true` to see up to three deadlines without saving anything. For a short delay, [subscribe](/subscriptions) to the feed name first.
+For recurring callbacks, choose an interval for **elapsed time** and cron for **local time**. An interval of 24 hours keeps callbacks evenly spaced. A daily cron schedule for 09:00 keeps them at nine in the chosen time zone, even when daylight saving time begins or ends.
+
+Create a clock with [`create_feed`](/reference/tools#create_feed). Set `preview` to `true` to see up to three deadlines without saving anything. For a short delay, [subscribe](/subscriptions) to the feed name first.
 
 ## One-time alarms
 
@@ -43,7 +45,7 @@ An alarm must be in the future. Croncierge rejects a local time that falls in a 
 
 ## Fixed intervals
 
-For a check every five minutes for the next hour, pass `when="every 5m"` and `until="in 1h"`. The last check falls exactly on the hour boundary, so you get twelve callbacks. Both `start` and `until` can be delays from the server’s `now`. Adding `start="in 30m"` gives seven checks, from minute 30 through minute 60.
+For a check every five minutes for the next hour, pass `when="every 5m"` and `until="in 1h"`. The end time is inclusive, so the twelfth check falls exactly one hour after creation. Both `start` and `until` can be delays from the server’s `now`. Adding `start="in 30m"` gives seven checks, from minute 30 through minute 60.
 
 An interval follows a steady cadence. Without `start`, `every 10m` first fires ten minutes from creation. With a future `start`, the first callback is **at** that instant. A past start anchors the cadence to the first aligned time still in the future.
 

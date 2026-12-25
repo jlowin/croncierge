@@ -1,7 +1,7 @@
 ---
 title: "Quickstart"
 sidebarTitle: "Quickstart"
-description: "Run Croncierge locally and verify that a client receives a scheduled callback after the original caller exits."
+description: "Run Croncierge locally, schedule a callback, and verify that it arrives."
 ---
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and start the server.
@@ -14,7 +14,9 @@ Leave the server running at `http://127.0.0.1:8765/mcp` while the client connect
 
 ## Receive a callback
 
-The viewer, an agent host, and the command line can each open a subscription and schedule a callback. The viewer and command line require no model or API key.
+A [clock](/schedules) sets the time for the callback. A [subscription](/subscriptions) tells Croncierge which events a client wants to receive. For a short delay, open the subscription first so the clock can’t fire before the listener is ready.
+
+Choose one of the options below. The terminal and live viewer work without a model or API key.
 
 <Tabs>
   <Tab title="Agent host">
@@ -24,14 +26,17 @@ The viewer, an agent host, and the command line can each open a subscription and
       Use Claude Code 2.1.345 or later with an account and model eligible for the [MCP Events beta](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server).
 
       ```bash
-      claude mcp add --transport http croncierge http://127.0.0.1:8765/mcp
-      CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude
+      claude mcp add --transport http \
+        croncierge http://127.0.0.1:8765/mcp
+      CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 \
+        CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 \
+        claude
       ```
 
       Approve the subscription when prompted. Quitting Claude Code or running `/clear` ends it.
     </Accordion>
 
-    This request opens the subscription before the clock starts, so the host has time to confirm delivery is available.
+    Ask the agent to subscribe and set a clock.
 
     > Subscribe to Croncierge’s `feed.event` with `{"feeds":["first-call"]}`. Once the subscription is active, create a clock feed named `first-call` for 30 seconds from now and return the deadline. When the event arrives, report its ID and compare its timestamp with the deadline.
 
@@ -43,14 +48,24 @@ The viewer, an agent host, and the command line can each open a subscription and
     In a second terminal, open a push subscription for the feed name `first-call`.
 
     ```bash
-    uvx croncierge listen first-call --once
+    uvx croncierge listen \
+      first-call --once
     ```
 
     Once the listener prints **Listening**, use a third terminal to create the clock through MCP.
 
     ```bash
-    uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed \
-      --input-json '{"name":"first-call","type":"clock","config":{"when":"in 8s","note":"Check the callback time"}}' --json
+    uv run --no-project \
+      --with croncierge fastmcp call \
+      http://127.0.0.1:8765/mcp \
+      create_feed --input-json '{
+        "name": "first-call",
+        "type": "clock",
+        "config": {
+          "when": "in 8s",
+          "note": "Check the time"
+        }
+      }' --json
     ```
 
     The caller prints a receipt and returns to the shell. About eight seconds later, the listener prints one `feed.event` and exits. The value of `structured_content.next_at` in the receipt should match `data.payload.scheduled_for` in the event.
@@ -63,7 +78,8 @@ The viewer, an agent host, and the command line can each open a subscription and
     ```bash
     git clone https://github.com/jlowin/croncierge.git
     cd croncierge
-    uv run --locked croncierge dev demo --url http://127.0.0.1:8765/mcp
+    uv run --locked croncierge dev demo \
+      --url http://127.0.0.1:8765/mcp
     ```
 
     Enter a note and select **Wake me in 8s**. The **Caller exited** entry in the activity log shows the deadline that Croncierge returned to the caller. A separate worker stays connected to receive the callback.
@@ -74,12 +90,17 @@ The viewer, an agent host, and the command line can each open a subscription and
 
 ## Checking delivery
 
-The [`list_events`](/reference/tools#list_events) tool retrieves a feed’s retained history, including events that occurred before the subscription opened.
+The clock’s receipt confirms that Croncierge accepted the request. If the callback didn’t arrive, [`list_events`](/reference/tools#list_events) can show whether the clock fired.
+
+The agent and terminal examples use `first-call`. In the viewer, expand **Caller exited** and substitute the value of `receipt.name` for `first-call`. Keep the viewer running while you check. It deletes its feeds on shutdown.
 
 ```bash
-uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp list_events feed=first-call
+uv run --no-project \
+  --with croncierge fastmcp call \
+  http://127.0.0.1:8765/mcp \
+  list_events feed=first-call
 ```
 
-If the event appears in history but the listener missed it, check the subscription’s feed name and whether the receiving host stayed connected. The viewer generates its own feed names, listed under **View schedules**.
+If the event appears in history, check that the host subscribed to the right feed and kept the connection open. A new subscription receives only future events.
 
 The same [subscription](/subscriptions) can receive events produced by other clients of this server. The [inbox guide](/inboxes) covers messages that arrive while a recipient is offline.

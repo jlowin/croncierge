@@ -3,11 +3,13 @@ title: "Subscriptions"
 description: "How clients select events, receive them over MCP, and resume delivery after a disconnection."
 ---
 
-A subscription tells Croncierge which events to deliver to a client. A feed continues producing and [retaining events](/inboxes) independently of its subscribers.
+A **subscription** tells Croncierge which events to deliver to a client. Each client chooses which feeds to follow and can filter the events it receives, regardless of who created the feed. For example, an agent can follow several packages in one subscription and ask for major releases only.
+
+When a client stops listening, the feed keeps running. The client can [read retained events](/reference/tools#list_events) later or [resume delivery](#reconnect) from its last saved position.
 
 ## Choose a filter
 
-Clients subscribe to `feed.event` through the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). A subscription can refer to a feed before it exists. Opening the subscription first prevents an early event from arriving before the listener is ready.
+Clients subscribe to `feed.event` through the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). A subscription can refer to a feed before it exists. For a clock that fires in a few seconds, subscribe to its name first. Once the host confirms the subscription, create the clock.
 
 | What to receive | Subscription arguments |
 | --- | --- |
