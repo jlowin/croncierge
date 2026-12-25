@@ -51,7 +51,7 @@ def test_dst_days_and_date_checkpoint(month, day, hours):
     assert weather._forecast(config, ZONE, dry, now, key) is None
     assert weather._forecast(config, ZONE, wet, now, key) is None
     initial_wet = weather._forecast(config, ZONE, wet, now, None)
-    assert initial_wet and not initial_wet.events and initial_wet.cursor == key
+    assert initial_wet == changed
     wet.periods.pop()
     with pytest.raises(ValueError, match="Incomplete"):
         weather._forecast(config, ZONE, wet, now, key)

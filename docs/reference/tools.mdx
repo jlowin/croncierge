@@ -48,7 +48,7 @@ Operators can enable [article feeds](/catalog/articles) and [web checks](/catalo
 | [`statuspage`](/catalog/web#add-a-statuspage-site) | Use the origin alone for `url` | `status.incident` |
 | [`ai`](/catalog/decisions#follow-an-answer) | `question`, requires an operator-supplied decision model | `ai.matched`, `ai.cleared` |
 
-For [`prompt`](/catalog/decisions#ask-about-approved-pages), the operator supplies a generator and a list of exact pages. Pass `question` and optional `every` (default `1h`). An answer change sends `prompt.matched` or `prompt.cleared`. Each check uses the model.
+For [`prompt`](/catalog/decisions#ask-about-approved-pages), the operator supplies a generator and a list of exact pages. Pass `question` and optional `every` (default `1h`). A first “yes” sends `prompt.matched`. A later “no” sends `prompt.cleared`. Each check uses the model.
 
 Stock, price, and X feeds require a data source configured in Python. Keep credentials on the server.
 
@@ -62,7 +62,9 @@ Operators can disable the catalog or supply additional types. A feed attached in
 
 ## create_feed
 
-Create a clock that fires once, one minute from the server’s current time.
+A new feed can alert on its first check. [Subscribe to its name first](/subscriptions#catch-the-first-alert) for a qualifying forecast, a price or stock alert, a failed uptime check, a matching JSON value, or a “yes” from either AI feed. Feeds for new releases, incidents, earthquakes, articles, and X posts skip existing items.
+
+This clock fires once, one minute from the server’s current time.
 
 ```json create_feed
 {
@@ -87,7 +89,7 @@ Create a clock that fires once, one minute from the server’s current time.
 
 `create_feed`, `get_feed` and `update_feed` return the current definition and status. `now` is the server’s time. A clock includes its next UTC deadline in `next_at` and up to three local timestamps in `upcoming`. A paused clock has no upcoming times.
 
-`events` maps event types to JSON schemas for `data.payload`. `subscription` gives the event name and arguments to pass to your MCP host. The host still needs to open the subscription.
+`events` maps event types to JSON schemas for `data.payload`. `subscription` gives the event name and arguments to pass to your MCP host. If your host uses these arguments to subscribe after creation, check [retained events](#list_events) once the subscription opens.
 
 ## get_feed
 
@@ -143,7 +145,7 @@ Read a feed’s retained history, oldest first. This leaves inbox entries and su
 {"feed": "reviews"}
 ```
 
-Pass `next_cursor` as `after` for another page on the same feed. A null cursor means you reached the end. `limit` accepts 1–100 and defaults to 50. This cursor is for the history tool only.
+Pass `next_cursor` as `after` for another page on the same feed. A null cursor means you reached the end. `limit` accepts 1–100 and defaults to 50. This cursor is for the history tool only. When combining history with live events, compare each entry’s `event_id` with the callback’s [`eventId`](/reference/event#duplicates-and-gaps).
 
 ## delete_event
 

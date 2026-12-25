@@ -59,7 +59,7 @@ class _WebConfig(BaseModel):
 
 
 class UptimeConfig(_WebConfig):
-    """Check a GET status. Emit uptime.down and uptime.up on changes."""
+    """Emit uptime.down on a failed GET check, including the first, and uptime.up on recovery."""
 
     expect: Annotated[int, Field(ge=200, le=599)] | Literal["not 404"] = Field(
         default=200,
@@ -68,7 +68,7 @@ class UptimeConfig(_WebConfig):
 
 
 class JSONConfig(_WebConfig):
-    """Emit json.matched and json.cleared as a JSON field changes equality."""
+    """Emit json.matched when a JSON field equals the target, including on the first check, and json.cleared when it stops matching."""
 
     path: str = Field(
         pattern=r"^(/[A-Za-z0-9_.-]+)+$",
@@ -132,7 +132,7 @@ class StatuspageConfig(_WebConfig):
 
 
 class AIConfig(_WebConfig):
-    """Ask a yes/no question of page text. Emit ai.matched and ai.cleared on changes."""
+    """Ask a yes/no question of page text. Emit ai.matched on the first yes and ai.cleared when the answer changes to no."""
 
     question: str = Field(
         min_length=1,
@@ -351,7 +351,10 @@ class _WebFeed(PublicFeed):
                 ConditionChange(url=config.url, matched=current),
             )
         previous, pos.confirmed = pos.confirmed, current
-        if previous is None or previous == current:
+        if previous is None:
+            # Uptime alerts on failure. Other conditions alert on a match.
+            previous = isinstance(config, UptimeConfig)
+        if previous == current:
             return Batch(pos.model_dump_json())
         pos.sequence += 1
         return Batch(pos.model_dump_json(), {str(pos.sequence): event})

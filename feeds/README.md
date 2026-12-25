@@ -17,6 +17,8 @@ The first check skips existing versions. On later checks, Croncierge sends each 
 
 **Service incidents** · `atlassian`, `claude`, `cloudflare`, `discord`, `docker`, `figma`, `github`, `hashicorp`, `netlify`, `npm`, `openai`, `python`, `reddit`, `render`, `supabase`, `vercel`
 
+A rain feed can alert on the first check if the forecast already qualifies. To [catch the first alert](../docs/subscriptions.mdx#catch-the-first-alert), subscribe to the feed name before you create it.
+
 Operators can also enable [article feeds](../docs/catalog/articles.mdx) and [web checks](../docs/catalog/web.mdx) for specific HTTPS origins. [AI page monitoring](../docs/catalog/decisions.mdx) requires a configured model and approved sources. Operators can connect sources for [stock alerts](../docs/catalog/stocks.mdx), [product prices](../docs/catalog/prices.mdx), and [X posts](../docs/catalog/x.mdx) separately.
 
 ## Start a feed
@@ -61,6 +63,6 @@ An external scheduler can call `get_feed("github/astral-sh/uv")` from the `cronc
 | An MCP server that supports push | [`MCPFeed.transform(event)`](../docs/feeds.mdx#forward-an-mcp-event). Select the fields to include in a `NamedEvent` or return `None` to skip it. |
 | A service that already receives the change | [Call `publish`](../docs/subscriptions.mdx#publish-from-a-service) on a topic. A CI job or verified webhook handler can do this directly. |
 
-For a new entry, include the source, how to run it, a sample subscription, and what a subscriber will receive. Use a fixture to show that the first check stays quiet and that the same upstream item does not trigger another announcement on the next check. For a push source, test which fields cross the boundary.
+For a new entry, include the source, how to run it, a sample subscription, and what a subscriber will receive. Use a fixture to test the first check and a repeat check. A feed for new items skips existing entries. A condition that already matches should alert once. For a push source, test which fields cross the boundary.
 
 Anyone with access to a self-hosted server can subscribe to its topics. Only publish data that everyone on that server may see. Keep private feeds on a separate, protected server.

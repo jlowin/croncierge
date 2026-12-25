@@ -9,7 +9,7 @@ When a client stops listening, the feed keeps running. The client can [read reta
 
 ## Choose a filter
 
-Clients subscribe to `feed.event` through the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). A subscription can refer to a feed before it exists. For a clock that fires in a few seconds, subscribe to its name first. Once the host confirms the subscription, create the clock.
+Clients subscribe to `feed.event` through the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). A subscription can refer to a feed before it exists.
 
 | What to receive | Subscription arguments |
 | --- | --- |
@@ -22,6 +22,14 @@ Clients subscribe to `feed.event` through the [MCP Events extension](https://mod
 Values in one list are alternatives. Each supplied list must match. `feeds` selects `data.feed`, `types` selects `data.type` and `kinds` selects `data.payload.kind`. Names match exactly, including case. Use one to 100 values per list. Empty arguments are rejected and `all: true` must stand alone.
 
 Find feeds with [`list_feeds`](/reference/tools#list_feeds). [`get_feed`](/reference/tools#get_feed) returns a ready-to-use subscription and a schema for each type of payload.
+
+## Catch the first alert
+
+A short timer can fire while a client connects. A [rain forecast](/catalog/rain) can already meet your threshold on the first check. To catch either one, subscribe to the feed name **before** calling [`create_feed`](/reference/tools#create_feed). Wait until the host confirms the subscription is active.
+
+If your host needs the feed to exist first, create it, wait for the subscription to open, then read [`list_events`](/reference/tools#list_events) while you keep listening. For example, use `{"feed":"seattle-rain"}` to pick up any forecast recorded before you connected.
+
+History and live delivery can overlap. Match the `event_id` in history to the [`eventId`](/reference/event#duplicates-and-gaps) in the callback and handle each ID once. Apply your subscription filters to history too.
 
 ## Listen from a terminal
 

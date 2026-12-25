@@ -79,19 +79,19 @@ async def test_product_crossings_preserve_state_and_currency():
 
     source = build(price_feed_type(lookup), product="item-1", below=50)
     first = await source.read(None)
-    assert not first.events
+    assert first.events["1"].price == 40
     with pytest.raises(ValueError, match="currency"):
         await source.read(first.cursor)
     armed = await source.read(first.cursor)
     assert not armed.events
     hit = await source.read(armed.cursor)
-    assert source.named_event(hit.events["1"]).name == "price.below"
-    assert hit.events["1"].price == 45
+    assert source.named_event(hit.events["2"]).name == "price.below"
+    assert hit.events["2"].price == 45
     assert hit == await source.read(armed.cursor)
     assert await source.read(hit.cursor) is None
     reset = await source.read(hit.cursor)
     again = await source.read(reset.cursor)
-    assert list(again.events) == ["2"]
+    assert list(again.events) == ["3"]
 
 
 async def test_stock_absolute_crossing_ignores_old_samples(monkeypatch):
@@ -279,7 +279,7 @@ async def test_price_is_opt_in_and_redacts_reader_failures(tmp_path):
     assert "secret-provider-credential" not in str(error.value)
 
 
-async def test_initial_daily_match_needs_rearm(monkeypatch):
+async def test_initial_daily_match_stays_silent_after_same_day_rearm(monkeypatch):
     now = START
     monkeypatch.setattr(markets, "_now", lambda: now)
     samples = deque([95, 94, 100, 95])
@@ -288,10 +288,20 @@ async def test_initial_daily_match_needs_rearm(monkeypatch):
         return quote(samples.popleft(), now)
 
     source = build(stock_feed_type(reader), symbol="ABC", percent=-5)
-    cursor = None
+    first = await source.read(None)
+    assert first.events["2026-07-07"].price == 95
     for _ in range(3):
-        step = await source.read(cursor)
-        assert not step.events
-        cursor = step.cursor
         now += timedelta(minutes=1)
-    assert (await source.read(cursor)).events["2026-07-07"].price == 95
+        assert await source.read(first.cursor) is None
+
+
+async def test_initial_absolute_stock_match(monkeypatch):
+    monkeypatch.setattr(markets, "_now", lambda: START)
+
+    async def reader(symbol):
+        return quote(99)
+
+    feed = build(stock_feed_type(reader), symbol="ABC", below=100)
+    first = await feed.read(None)
+    assert feed.named_event(first.events["1"]).name == "stock.below"
+    assert await feed.read(first.cursor) is None

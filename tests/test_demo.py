@@ -676,7 +676,13 @@ async def test_feed_dialog_uses_available_schemas(chrome, viewer):
         await dialog.get_by_role("button", name="Create feed").click()
         await chrome.expect(dialog.get_by_role("alert")).to_have_text("Preview only")
         assert submissions[-1]["config"] == {"min_magnitude": 2.5, "every": "2m"}
+        await chrome.expect(page.locator("#feedScope")).to_contain_text(
+            "Only changes after the first check"
+        )
         await dialog.get_by_label("Feed type").select_option("rain")
+        await chrome.expect(page.locator("#feedScope")).to_contain_text(
+            "on the first check"
+        )
         await chrome.expect(dialog.get_by_label("Latitude")).to_be_empty()
         await chrome.expect(dialog.get_by_label("Day", exact=True)).to_have_value(
             "tomorrow"
@@ -762,3 +768,214 @@ async def test_viewer_status_uses_server_checks_without_emitting_events(
         finally:
             await watches.close()
         assert not watches.probes and not watches.listeners and not watches.checks
+
+
+async def test_viewer_holds_first_rain_match_until_create_returns(
+    tmp_path, monkeypatch
+):
+    from fastmcp_events import EventsClientExtension
+
+    from croncierge import Batch
+    from croncierge.weather import RainForecast, _Rain
+
+    monkeypatch.syspath_prepend(str(DEMO.parent))
+    from contextlib import aclosing
+
+    from examples import viewer_feeds
+    from examples.viewer_feeds import Watches
+    from examples.worker import Worker
+
+    received = asyncio.Event()
+    observed = asyncio.Event()
+    events = []
+    server = create_server(tmp_path / "rain.db")
+    subscribe = viewer_feeds.subscribe_events
+
+    # Keep the real MCP stream, and signal when it actually yields the event.
+    class ObservedStream:
+        def __init__(self, client, name, arguments, **options):
+            assert name == FEED_EVENT
+            assert arguments == {"feeds": ["rain-watch"], "types": ["rain.forecast"]}
+            assert options == {"delivery": "push"}
+            self.stream = subscribe(client, name, arguments, **options)
+
+        @property
+        def cursor(self):
+            return self.stream.cursor
+
+        async def __aiter__(self):
+            async with aclosing(aiter(self.stream)) as stream:
+                async for item in stream:
+                    received.set()
+                    yield item
+
+    async def immediate(self, cursor):
+        now = datetime.now().astimezone()
+        forecast = RainForecast(
+            date=now.date(), timezone="UTC", hour=now, probability=80, summary="Rain"
+        )
+        return Batch("first", {"first": forecast})
+
+    def report(stage, **data):
+        if stage == "observed":
+            events.append(data["event"])
+            observed.set()
+
+    monkeypatch.setattr(_Rain, "poll", immediate)
+    monkeypatch.setattr(viewer_feeds, "subscribe_events", ObservedStream)
+    async with (
+        asyncio.timeout(8),
+        Client(server, extensions=[EventsClientExtension()]) as client,
+    ):
+        worker = Worker(client, client, "unused", tmp_path, report)
+        watches = Watches(worker, external=True)
+        await watches.discover()
+        original_call = worker._call
+
+        async def delay_receipt(tool, args):
+            receipt = await original_call(tool, args)
+            if tool == "create_feed" and not args.get("preview"):
+                await received.wait()
+                assert not events and not watches.listeners and not watches.snapshot()
+            return receipt
+
+        monkeypatch.setattr(worker, "_call", delay_receipt)
+        config = {"latitude": 47.6062, "longitude": -122.3321}
+        try:
+            await watches.add(
+                {"name": "rain-watch", "type": "rain", "config": config, "inbox": False}
+            )
+            await observed.wait()
+            [record] = (await server.list_events("rain-watch")).events
+            assert [e["eventId"] for e in events] == [record.event_id]
+            assert events[0]["data"]["type"] == "rain.forecast"
+            [task] = watches.listeners.values()
+        finally:
+            await watches.close()
+        assert task.done() and not watches.listeners and not watches.probes
+        assert len(events) == 1
+
+
+@pytest.mark.parametrize("failure", ["conflict", "bad-receipt", "cancelled"])
+async def test_viewer_does_not_attach_on_failed_creation(
+    tmp_path, monkeypatch, failure
+):
+    from fastmcp.exceptions import ToolError
+    from fastmcp_events import EventsClientExtension
+
+    from croncierge._http import PublicFeed
+
+    monkeypatch.syspath_prepend(str(DEMO.parent))
+    from examples.viewer_feeds import Watches
+    from examples.worker import Conflict, Worker
+
+    async def silent(self, cursor):
+        return None
+
+    monkeypatch.setattr(PublicFeed, "read", silent)
+    server = create_server(tmp_path / "collision.db")
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        worker = Worker(
+            client, client, "unused", tmp_path, lambda *args, **kwargs: None
+        )
+        watches = Watches(worker, external=False)
+        await watches.discover()
+        listeners = []
+        listen = watches._listen
+
+        async def track(key, subscription, accepted):
+            listeners.append(asyncio.current_task())
+            await listen(key, subscription, accepted)
+
+        monkeypatch.setattr(watches, "_listen", track)
+        original_call = worker._call
+
+        async def competing_create(tool, args):
+            if tool == "create_feed" and not args.get("preview"):
+                if failure == "cancelled":
+                    raise asyncio.CancelledError
+                if failure == "conflict":
+                    await server.create_feed("collision")
+                receipt = await original_call(tool, args)
+                return {**receipt, "events": {"different": {}}}
+            return await original_call(tool, args)
+
+        monkeypatch.setattr(worker, "_call", competing_create)
+        errors = {
+            "conflict": ToolError,
+            "cancelled": asyncio.CancelledError,
+            "bad-receipt": Conflict,
+        }
+        with pytest.raises(errors[failure]):
+            await watches.add(
+                {
+                    "name": "collision",
+                    "type": "pypi",
+                    "config": {"package": "fastmcp"},
+                    "inbox": False,
+                }
+            )
+        assert not watches.snapshot() and not watches.listeners and not watches.probes
+        await watches.close()
+        [pending] = listeners
+        assert pending and pending.done()
+        if failure == "cancelled":
+            assert not await server.list_feeds()
+            return
+        assert (await server.get_feed("collision")).type == (
+            "topic" if failure == "conflict" else "pypi"
+        )
+
+
+@pytest.mark.parametrize("stall", [False, True])
+async def test_viewer_push_failure_prevents_creation(tmp_path, monkeypatch, stall):
+    from fastmcp_events import EventsClientExtension
+
+    monkeypatch.syspath_prepend(str(DEMO.parent))
+    from examples import viewer_feeds
+    from examples.worker import Conflict, Worker
+
+    closed = asyncio.Event()
+
+    class RefusedStream:
+        cursor = None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if stall:
+                await asyncio.Event().wait()
+            raise RuntimeError("push refused")
+
+        async def aclose(self):
+            closed.set()
+
+    monkeypatch.setattr(
+        viewer_feeds, "subscribe_events", lambda *a, **kw: RefusedStream()
+    )
+    monkeypatch.setattr(viewer_feeds, "_PUSH_TIMEOUT", 0.05)
+    server = create_server(tmp_path / "refused.db")
+    reports = []
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        worker = Worker(
+            client,
+            client,
+            "unused",
+            tmp_path,
+            lambda stage, **kw: reports.append(stage),
+        )
+        watches = viewer_feeds.Watches(worker, external=False)
+        await watches.discover()
+        with pytest.raises(Conflict, match="push subscription"):
+            await watches.add(
+                {
+                    "name": "watch",
+                    "type": "pypi",
+                    "config": {"package": "fastmcp"},
+                    "inbox": False,
+                }
+            )
+        assert closed.is_set() and not reports
+        assert not watches.snapshot() and not watches.listeners and not watches.probes
+        assert not await server.list_feeds()

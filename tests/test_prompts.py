@@ -232,3 +232,13 @@ async def test_ungrounded_answer_marks_feed_retrying(tmp_path, local, caplog):
             await asyncio.sleep(0.01)
         assert not (await server.list_events("watch")).events
         assert "unsupported text" not in caplog.text
+
+
+async def test_first_supported_yes_after_unknown(local):
+    model, _, _, replies, read = local
+    replies.extend([answer("unknown", "", ""), read(), answer(), read(), answer()])
+    feed = build(model)
+    assert await feed.read(None) is None
+    first = await feed.read(None)
+    assert first.events["1"].name == "prompt.matched"
+    assert await build(model).read(first.cursor) is None

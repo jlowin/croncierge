@@ -9,12 +9,18 @@ Stock alerts require a [market data connection](#connect-a-market-data-source) o
 Let me know when MSFT is up at least 2% from today’s opening price. Include the opening price, latest trade price, and time of the trade.
 </Prompt>
 
-Croncierge checks every five minutes by default. The first usable trade sets the starting point silently. If a later trade crosses the 2% threshold, you’ll get an alert. Percentage alerts fire at most once per New York trading date.
+Croncierge checks every five minutes by default. If the first eligible trade is already up 2% or more from the open, you’ll get an alert on that check. Otherwise, you’ll hear when a later check finds a qualifying trade. Percentage alerts fire at most once per New York trading date.
 
-You can also ask for a price in US dollars. A price alert fires when a check finds the stock strictly above or below the amount you chose. It can fire again after the price returns to the threshold or crosses back. A move between checks can go unnoticed.
+For a dollar alert, the price must be strictly above or below the amount you chose. This can happen on the first check. You’ll get another alert only if the price returns to the threshold or crosses back and then meets your condition again. A move between checks can go unnoticed.
 
 <Accordion title="MCP request and subscription">
-  Use [`create_feed`](/reference/tools#create_feed) with exactly one of `percent`, `above`, or `below`. A positive percentage tracks a rise. Use `-2` for a decline of at least 2%.
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) for `msft-move` before creating the feed.
+
+  ```json feed.event
+  {"feeds": ["msft-move"]}
+  ```
+
+  Use [`create_feed`](/reference/tools#create_feed) with exactly one of `percent`, `above`, or `below`. Use `2` for a rise of at least 2% or `-2` for a decline of at least 2%.
 
   ```json create_feed
   {
@@ -26,12 +32,6 @@ You can also ask for a price in US dollars. A price alert fires when a check fin
       "every": "5m"
     }
   }
-  ```
-
-  [Subscribe](/subscriptions) to `feed.event` with the feed name.
-
-  ```json feed.event
-  {"feeds": ["msft-move"]}
   ```
 
   A `stock.percent` event includes `symbol`, `price`, `timestamp`, `threshold`, `open_price`, and `move_percent` in its payload. Dollar alerts use `stock.above` or `stock.below`.

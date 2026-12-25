@@ -14,6 +14,8 @@ from croncierge.models import Topic
 from croncierge.weather import RainConfig
 from examples.worker import Conflict, Worker
 
+_PUSH_TIMEOUT = 10
+
 # Keep the browser out of custom, authenticated and arbitrary-URL feeds.
 TARGETS = {
     "pypi": ("package",),
@@ -86,42 +88,65 @@ class Watches:
         model = RainConfig if kind == "rain" else PUBLIC_TYPES[kind]
         settings = model.model_validate(data["config"])
         params = {**data, "config": settings.model_dump(mode="json")}
-        receipt = await self.worker._call("create_feed", params)
+        # Preview resolves the exact event types without starting the producer.
+        preview = await self.worker._call("create_feed", {**params, "preview": True})
         if (
-            any(receipt.get(k) != v for k, v in params.items())
-            or receipt.get("publishable") is not False
+            preview.get("preview") is not True
+            or not preview.get("events")
+            or preview.get("publishable") is not False
+            or any(preview.get(k) != v for k, v in params.items())
         ):
-            raise Conflict("Unexpected feed receipt. Check the server before retrying.")
-        key = uuid4().hex
-        self.receipts[key] = receipt
-        arguments = {"feeds": [name], "types": list(receipt["events"])}
+            raise Conflict("Unexpected feed preview. Check the server before retrying.")
+        arguments = {"feeds": [name], "types": list(preview["events"])}
         subscription = subscribe_events(
             self.worker.client, FEED_EVENT, arguments, delivery="push"
         )
-        task = asyncio.create_task(self._listen(key, subscription))
-        self.listeners[key] = task
-        # A running task is not evidence of a subscription. Wait for the
-        # server's initial cursor, even if the source has no changes to send.
+        key = uuid4().hex
+        accepted = asyncio.Event()
+        task = asyncio.create_task(self._listen(key, subscription, accepted))
         try:
-            async with asyncio.timeout(10):
-                while subscription.cursor is None and not task.done():
-                    await asyncio.sleep(0.01)
-        except TimeoutError:
+            # The server sends a cursor when the stream opens, before any
+            # events. Don't create a feed if that handshake fails.
+            try:
+                async with asyncio.timeout(_PUSH_TIMEOUT):
+                    while subscription.cursor is None and not task.done():
+                        await asyncio.wait({task}, timeout=0.01)
+            except TimeoutError:
+                raise Conflict("The push subscription did not open in time.") from None
+            if task.done():
+                await task
+            cursor = subscription.cursor
+            receipt = await self.worker._call("create_feed", params)
+            if task.done():
+                await task
+            if (
+                receipt.get("preview") is not False
+                or receipt.get("events") != preview["events"]
+                or receipt.get("publishable") is not False
+                or any(receipt.get(k) != v for k, v in params.items())
+            ):
+                raise Conflict(
+                    "Unexpected feed receipt. Check the server before retrying."
+                )
+        except BaseException:
+            # Includes cancellation of the request while waiting for a receipt.
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-            self.worker.report("failed", reason=f"Subscription timed out for {name}.")
-        if not task.done():
-            self.ready.add(key)
+            raise
+
+        self.receipts[key] = receipt
+        self.ready.add(key)
+        self.listeners[key] = task
+        accepted.set()
+        self.probes[key] = asyncio.create_task(self._first_check(key))
         self.worker.report(
             "created",
             tool="create_feed",
             request=params,
             receipt=receipt,
-            cursor=subscription.cursor,
-            listening=key in self.ready,
+            cursor=cursor,
+            listening=True,
         )
-        if key in self.ready:
-            self.probes[key] = asyncio.create_task(self._first_check(key))
         return receipt
 
     async def _first_check(self, key):
@@ -177,16 +202,17 @@ class Watches:
             self.checks[key] = current.get("check") or {"status": "pending"}
         return matches
 
-    async def _listen(self, key, subscription):
-        receipt = self.receipts[key]
-        name = receipt["name"]
+    async def _listen(self, key, subscription, accepted):
         try:
             async with aclosing(aiter(subscription)) as stream:
                 async for event in stream:
+                    # Hold an early match until the viewer owns this feed.
+                    await accepted.wait()
+                    receipt = self.receipts[key]
                     data = FeedEvent.model_validate(event.data)
                     if (
                         event.name != FEED_EVENT
-                        or data.feed != name
+                        or data.feed != receipt["name"]
                         or data.source is not None
                         or data.type not in receipt["events"]
                         or not await self._matches(key)
@@ -199,8 +225,13 @@ class Watches:
                         ),
                     )
             raise Conflict("The event stream closed.")
-        except Exception as exc:  # noqa: BLE001 - isolate each watch from the clock worker
+        except Exception as exc:
+            if not accepted.is_set():
+                raise Conflict(
+                    "The push subscription closed before setup finished."
+                ) from exc
             self.ready.discard(key)
+            name = self.receipts[key]["name"]
             self.worker.report("failed", reason=f"Stopped listening to {name}. {exc}")
 
     async def stop(self, data):

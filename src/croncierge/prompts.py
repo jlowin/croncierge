@@ -22,7 +22,7 @@ from .web_feeds import _fetch, _origin, _text
 
 class PromptConfig(BaseModel):
     """Ask a yes/no question about approved pages. Each check uses model calls.
-    The first supported answer is silent. Unknown answers leave the last answer intact.
+    Notify on the first yes and on later changes. Unknown answers leave the last answer intact.
     """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -96,11 +96,13 @@ class _Prompt(PublicFeed):
             raise ValueError("No matching evidence from a page read during this check.")
 
         matched = result.answer == "yes"
-        if cursor is None:
-            return Batch(_Position(matched=matched).model_dump_json())
-        pos = _Position.model_validate_json(cursor)
+        pos = (
+            _Position.model_validate_json(cursor)
+            if cursor
+            else _Position(matched=False)
+        )
         if matched == pos.matched:
-            return None
+            return None if cursor else Batch(pos.model_dump_json())
         pos.matched = matched
         pos.sequence += 1
         event = NamedEvent(

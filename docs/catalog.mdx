@@ -6,7 +6,7 @@ description: "Follow package releases, service incidents, earthquakes, and US ra
 
 import Services from '/snippets/catalog/incidents.mdx'
 
-A feed watches a source for changes. To start one, tell an agent [connected to Croncierge](/quickstart#connect-your-agent) what you want to hear about.
+A feed can tell you about new items or alert you when a condition is met. To start one, tell an agent [connected to Croncierge](/quickstart#connect-your-agent) what you want to hear about.
 
 <Prompt description="FastMCP on PyPI">
 Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
@@ -30,6 +30,8 @@ You can also [add a feed in the viewer](/inspect#add-a-feed) and see the updates
 <Accordion title="Supported status pages">
   <Services />
 </Accordion>
+
+Feeds for new items skip what’s already there on the first check. A condition can match right away. For example, a rain alert can arrive as soon as Croncierge reads tomorrow’s forecast.
 
 ## Check a feed
 
@@ -70,7 +72,7 @@ Everyone following a feed shares its check interval. To keep a separate schedule
 
 ## Configure a feed
 
-If you’re building an MCP client or running a server, you can set up feeds directly.
+If you’re building an MCP client, [subscribe before creating a feed](/subscriptions#catch-the-first-alert) that could alert on its first check.
 
 <Accordion title="Follow two packages and a GitHub repository over MCP">
   Call [`create_feed`](/reference/tools#create_feed) once for each source you want. Reuse an existing feed if it already checks the same source at that interval.

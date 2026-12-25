@@ -288,22 +288,69 @@ async def test_dagster_ai_decisions_with_offline_adapter(upstream, monkeypatch):
     no = await feed.read(unsure.cursor)
     assert no.events["2"].name == "ai.cleared"
 
+    upstream.extend(["unclear", "outage", "unclear", "outage"])
+    initial_unknown = await page().read(None)
+    assert not initial_unknown.events
+    first_yes = await page().read(initial_unknown.cursor)
+    assert first_yes.events["1"].name == "ai.matched"
+    unknown = await page().read(first_yes.cursor)
+    assert not unknown.events
+    assert not (await page().read(unknown.cursor)).events
+
+
+async def test_initial_json_match_and_recovery(upstream):
+    upstream.extend([b'{"ready":true}', b'{"ready":true}', b'{"ready":false}'])
+    feed = check("json", path="/ready", equals=True)
+    first = await feed.read(None)
+    assert first.events["1"].name == "json.matched"
+    assert await feed.read(first.cursor) is None
+    assert (await feed.read(first.cursor)).events["2"].name == "json.cleared"
+
 
 async def test_dns_failure_and_initial_404(upstream, monkeypatch):
     feed = check("uptime", expect="not 404")
     upstream.extend([404, 200])
     initial = await feed.read(None)
-    assert not initial.events
+    assert initial.events["1"].name == "uptime.down"
     good = await feed.read(initial.cursor)
-    assert good.events["1"].name == "uptime.up"
+    assert good.events["2"].name == "uptime.up"
 
     async def no_dns(*args):
         raise ssrf.SSRFError("DNS failed") from socket.gaierror()
 
     monkeypatch.setattr(ssrf, "resolve_hostname", no_dns)
     down = await feed.read(good.cursor)
-    assert down.events["2"].name == "uptime.down"
-    assert down.events["2"].payload.status_code is None
+    assert down.events["3"].name == "uptime.down"
+    assert down.events["3"].payload.status_code is None
+
+
+async def test_initial_match_survives_restart_and_cadence_change(tmp_path, upstream):
+    path = tmp_path / "initial.db"
+    upstream.extend([b'{"ready":true}', b'{"ready":true}'])
+    original = None
+    for initial in (True, False):
+        server = create_server(path, feed_types=web_feed_types(origins=[ORIGIN]))
+        if initial:
+            await server.create_feed(
+                "ready",
+                type="json",
+                config={"url": URL, "path": "/ready", "equals": True},
+            )
+        else:
+            await server.update_feed("ready", config={"every": "1h"})
+        async with asyncio.timeout(5), Client(server):
+            while (
+                not (check := (await server.get_feed("ready")).check)
+                or check.status != "ok"
+            ):
+                await asyncio.sleep(0.01)
+            [event] = (await server.list_events("ready")).events
+            assert event.data.type == "json.matched"
+            if initial:
+                original = event.event_id
+            else:
+                assert event.event_id == original
+    assert not upstream
 
 
 async def test_sqlite_restart_and_cadence_edit(tmp_path, upstream):

@@ -360,6 +360,12 @@ function configureTarget() {
   if (type === "rain")
     hint = "US coordinates are shared with the National Weather Service. Uses the location’s local day.";
   text("targetHint", hint);
+  const first = type === "rain"
+    ? "A matching forecast can appear on the first check. "
+    : "Only changes after the first check appear here. ";
+  text("feedScope", first +
+    (state.external ? "The server keeps checking after you stop listening or exit." :
+    "This feed runs until you remove it or exit the demo."));
   const every = fields.every;
   $("feedEvery").value = every.default || "";
   $("feedEvery").required = every.default != null;
@@ -377,9 +383,6 @@ $("addFeed").onclick = () => {
     if (state.forms[kind]) $("feedType").add(new Option(label, kind));
   }
   configureTarget();
-  text("feedScope", "Only changes after the first check appear here. " +
-    (state.external ? "The server keeps checking after you stop listening or exit." :
-    "This feed runs until you remove it or exit the demo."));
   $("feedDialog").showModal();
 };
 $("closeFeed").onclick = () => $("feedDialog").close();

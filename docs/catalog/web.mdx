@@ -10,13 +10,19 @@ Use these requests with an agent [connected to Croncierge](/quickstart#connect-y
 ## Check an HTTP status
 
 <Prompt description="GitHub’s status endpoint">
-Check `https://www.githubstatus.com/api/v2/status.json` every two minutes. Tell me when it stops returning HTTP 200 and when it recovers. Include the response code if available.
+Check `https://www.githubstatus.com/api/v2/status.json` every two minutes. Tell me if it fails to return HTTP 200 and when it recovers. Include the response code if available.
 </Prompt>
 
-The first check stays quiet even if the endpoint is down. If the response later changes from 200 to 503, you’ll hear about the failure once. Another 503 stays quiet. You’ll hear again when the response returns to 200.
+A first response of 200 stays quiet. If the first response is 503, you’ll hear about the failure right away. Further failures stay quiet until the endpoint returns 200 and you get a recovery alert.
 
 <Accordion title="MCP request and subscription">
-  Call [`create_feed`](/reference/tools#create_feed), then [subscribe](/subscriptions) to `feed.event` with the feed name.
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) before starting the check.
+
+  ```json feed.event
+  {"feeds": ["github-endpoint"]}
+  ```
+
+  Once the subscription is active, call [`create_feed`](/reference/tools#create_feed).
 
   ```json create_feed
   {
@@ -30,24 +36,26 @@ The first check stays quiet even if the endpoint is down. If the response later 
   }
   ```
 
-  ```json feed.event
-  {"feeds": ["github-endpoint"]}
-  ```
-
   `uptime.down` and `uptime.up` include the URL and `payload.status_code`. A connection failure or timeout counts as down with a null status code.
 
-  `expect` accepts an exact HTTP status from 200 through 599 and defaults to 200. Use `"not 404"` to detect when a missing page starts returning another code. Even a 500 satisfies that condition.
+  `expect` accepts an exact HTTP status from 200 through 599 and defaults to 200. With `"not 404"`, a first 404 counts as down. A subsequent 500 counts as recovery because it satisfies the condition.
 </Accordion>
 
 ## Compare a JSON field
 
 <Prompt description="GitHub service health">
-Check the status indicator at `https://www.githubstatus.com/api/v2/status.json` and let me know when GitHub reports any service impact and when it returns to normal.
+Check the status indicator at `https://www.githubstatus.com/api/v2/status.json`. Confirm when GitHub reports normal service, including on the first check. Tell me if that changes.
 </Prompt>
 
-GitHub uses `"none"` for normal service. After the first check, a change to `"minor"` triggers an alert. A further change to `"major"` stays quiet because the service is still affected. You’ll get a recovery alert when the indicator returns to `"none"`.
+GitHub uses `"none"` for normal service. If that’s the first reading, you’ll get a confirmation right away. If the feed starts at `"minor"`, it waits for `"none"`. Once service is normal, you’ll hear when GitHub reports an impact and again when service recovers.
 
 <Accordion title="MCP request and subscription">
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) before creating the feed to catch an immediate match.
+
+  ```json feed.event
+  {"feeds": ["github-health"]}
+  ```
+
   Compare the `indicator` field inside the `status` object to the string `"none"`.
 
   ```json create_feed
@@ -62,11 +70,7 @@ GitHub uses `"none"` for normal service. After the first check, a change to `"mi
   }
   ```
 
-  ```json feed.event
-  {"feeds": ["github-health"]}
-  ```
-
-  When the value stops matching, `json.cleared` reports `payload.matched` as `false`. When it matches again, `json.matched` reports `true`. Each callback includes the URL and the comparison result.
+  The first match sends `json.matched` with `payload.matched` set to `true`. A change from `"none"` to `"minor"` sends `json.cleared` with `false`. A further change to `"major"` stays quiet. Returning to `"none"` sends `json.matched` again. Both events include the URL.
 
   Use slash-separated object keys in `path`. Arrays are unsupported. Match a string, boolean, integer, or decimal of the same type. A missing field or a type change fails the check and preserves the previous result.
 </Accordion>

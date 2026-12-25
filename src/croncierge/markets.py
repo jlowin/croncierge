@@ -56,7 +56,7 @@ class _Threshold(BaseModel):
 
 class StockConfig(_Threshold):
     """US stock in USD. Choose above, below or a signed percent from the daily open.
-    First sample is silent. Percent fires at most once per New York trading date.
+    Alert on an initial match. Percent fires at most once per New York trading date.
     """
 
     symbol: Symbol
@@ -76,7 +76,7 @@ class StockConfig(_Threshold):
 
 class PriceConfig(_Threshold):
     """An operator's product ID and one price threshold, above or below.
-    First sample is silent. Crossing back re-arms the alert.
+    Alert on an initial match. Crossing back re-arms the alert.
     """
 
     product: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -211,7 +211,7 @@ class _Market(PublicFeed):
             )
 
         was_matched, pos.matched = pos.matched, matched
-        if not cursor or was_matched or not matched:
+        if was_matched or not matched:
             return Batch(pos.model_dump_json())
         if daily:
             pos.alerted_day = daily

@@ -80,7 +80,9 @@ The first successful check records existing versions silently. In **Activity**, 
 
 To follow FastMCP’s release notes too, add a **GitHub releases** feed named `fastmcp-github`. Enter `PrefectHQ/fastmcp` for **Repository** and `30m` for **Check every**. GitHub releases and PyPI uploads produce [separate callbacks](/catalog#configure-a-feed), even for the same version.
 
-You can also follow an npm package, choose a service for [incident updates](/catalog/incidents), set a minimum magnitude for [earthquakes](/catalog/earthquakes), or watch a [US rain forecast](/catalog/rain). The viewer can watch up to eight feeds at once. To hide **Add feed**, start the viewer with `--no-catalog`.
+You can also follow an npm package, choose a service for [incident updates](/catalog/incidents), set a minimum magnitude for [earthquakes](/catalog/earthquakes), or watch a [US rain forecast](/catalog/rain). If the forecast already meets your threshold, the alert can appear in **Activity** on the first check.
+
+The viewer can watch up to eight feeds at once. To hide **Add feed**, start the viewer with `--no-catalog`.
 
 **Keep events until deleted (inbox)** stores new events in Croncierge beyond the default 24 hours. Read them later with [`list_events`](/reference/tools#list_events). On the viewer’s temporary server, **Remove** deletes the feed and its history. Exiting the demo discards the temporary database, including inboxes.
 

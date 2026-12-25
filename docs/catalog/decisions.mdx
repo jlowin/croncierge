@@ -1,6 +1,6 @@
 ---
 title: "AI page monitoring"
-description: "Ask a yes-or-no question about approved pages and hear when the answer changes."
+description: "Ask a question about approved pages and get an alert as soon as the answer is yes."
 ---
 
 To follow incident updates, use a [service incident feed](/catalog/incidents). For a specific field, try a [JSON check](/catalog/web#compare-a-json-field). Both work without a model.
@@ -15,9 +15,15 @@ Check `https://status.npmjs.org/` every ten minutes. Let me know when npm report
 
 Croncierge reads the page you specify. It asks a decision model about the text on the first check and again when the text changes.
 
-The first definite answer stays quiet. After that, you’ll get the page link and the new answer whenever it changes. If the model is unsure, Croncierge keeps the last definite answer. Check the linked page to confirm the model’s interpretation.
+If the model finds an active incident on the first check, you’ll get an alert with the page link. Otherwise, the feed waits for a “yes.” You’ll hear again when the incident clears. An uncertain answer leaves the last definite answer in place.
 
 <Accordion title="MCP request and subscription">
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) before creating the feed.
+
+  ```json feed.event
+  {"feeds": ["npm-publishing"]}
+  ```
+
   On a server that offers `ai`, call [`create_feed`](/reference/tools#create_feed) with a question the page can answer on its own.
 
   ```json create_feed
@@ -32,13 +38,7 @@ The first definite answer stays quiet. After that, you’ll get the page link an
   }
   ```
 
-  [Subscribe](/subscriptions) to `feed.event` with the feed name.
-
-  ```json feed.event
-  {"feeds": ["npm-publishing"]}
-  ```
-
-  A change from “no” to “yes” sends `ai.matched`. A change back sends `ai.cleared`. Each callback contains the page URL and `payload.matched`, a boolean.
+  The first “yes” sends `ai.matched`. Further “yes” answers stay quiet until a “no” sends `ai.cleared`. Each callback contains the page URL and `payload.matched`, a boolean.
 
   Croncierge skips inference when the extracted text, question, model name, and threshold are unchanged since the last decision, even if that decision was uncertain. A failed model call retries on a later check.
 </Accordion>
@@ -46,16 +46,22 @@ The first definite answer stays quiet. After that, you’ll get the page link an
 ## Ask about approved pages
 
 <Prompt description="Publishing with provenance">
-Once an hour, check whether npm reports an active incident affecting package publishing with provenance. Let me know when that changes and include the source link.
+Once an hour, check whether npm reports an active incident affecting package publishing with provenance. Alert me if it does and when it clears. Include the source link.
 </Prompt>
 
 On December 11, 2026, npm [resolved a publishing delay](https://status.npmjs.org/incidents/mt54q6hdbt5g). The words “publish with provenance” remained on the [status page](https://status.npmjs.org/) for days afterward. Asking about **active** incidents helps distinguish current problems from past ones.
 
 With a `prompt` feed, a model chooses which approved pages to read and can request a second page before answering. It can’t search the web or open arbitrary links. Each check uses the model, even when the pages haven’t changed, and can incur charges.
 
-For a yes or no answer, the model must quote a page it read during that check. Croncierge verifies that the quote appears in the text. The model can still misinterpret it. The first supported answer stays quiet. Later changes give you the new answer and a link to the cited page.
+You’ll get the first “yes” and a link to the cited page, even if the incident was already active. The model must quote a page it read during that check. Croncierge verifies that the quote appears in the text. Check the source before acting because the model can still misinterpret it.
 
 <Accordion title="MCP request and subscription">
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) before creating the feed.
+
+  ```json feed.event
+  {"feeds": ["npm-provenance"]}
+  ```
+
   Your operator must have approved npm’s status page. [`list_feed_types`](/reference/tools#list_feed_types) shows the approved page IDs under `prompt`. Only the question and check interval go in `config`. The default interval is one hour.
 
   ```json create_feed
@@ -69,13 +75,7 @@ For a yes or no answer, the model must quote a page it read during that check. C
   }
   ```
 
-  [Subscribe](/subscriptions) to `feed.event` with the feed name.
-
-  ```json feed.event
-  {"feeds": ["npm-provenance"]}
-  ```
-
-  A change to “yes” sends `prompt.matched`. A change to “no” sends `prompt.cleared`. The payload contains `matched` and the cited URL in `source`. The quote stays out of the callback.
+  The first supported “yes” sends `prompt.matched`. Repeated answers and an initial “no” stay quiet. A change from “yes” to “no” sends `prompt.cleared`. The payload contains `matched` and the cited URL in `source`. The quote stays out of the callback.
 
   An unknown answer leaves the last supported answer in place. A missing or unmatched quote fails the check. Use [`get_feed`](/reference/tools#get_feed) to check for retries.
 </Accordion>

@@ -1,19 +1,25 @@
 ---
 title: "Product prices"
-description: "Get an alert when the price of an item in your operator’s catalog crosses a limit."
+description: "Get an alert when a product in your operator’s catalog is above or below your target price."
 ---
 
 Once your operator has [connected a price source](#connect-a-price-source), replace `YOUR-PRODUCT-ID` with the ID from that catalog.
 
 <Prompt description="Price drop">
-Let me know when the price of YOUR-PRODUCT-ID drops below 50 USD. Include the new price.
+Let me know if the price of YOUR-PRODUCT-ID is below 50 USD. Include the current price.
 </Prompt>
 
-Croncierge checks every five minutes by default. The first price sets the starting point silently, even if it’s already below 50 USD. A drop from 50 to 49 triggers an alert. Further drops stay quiet until a check sees a price of 50 or more.
+Croncierge checks every five minutes by default. If the first price is 49 USD, you’ll get an alert right away. At exactly 50 USD, the feed stays quiet. To get another alert, the price must return to 50 USD or more on one check and fall below 50 USD on a later check.
 
 A price can change and return to its original value between checks. Croncierge can only report prices the source supplies in the requested currency.
 
 <Accordion title="MCP request and subscription for the local test">
+  [Subscribe to `feed.event`](/subscriptions#catch-the-first-alert) before creating the price alert.
+
+  ```json feed.event
+  {"feeds": ["item-price"]}
+  ```
+
   The [local test](#connect-a-price-source) below defines `item-1`. For a real alert, use the product ID from your catalog.
 
   Use [`create_feed`](/reference/tools#create_feed) with one of `below` or `above`, a positive amount, and a three-letter currency code. The default currency is USD.
@@ -29,12 +35,6 @@ A price can change and return to its original value between checks. Croncierge c
       "every": "5m"
     }
   }
-  ```
-
-  [Subscribe](/subscriptions) to `feed.event` with the feed name.
-
-  ```json feed.event
-  {"feeds": ["item-price"]}
   ```
 
   A `price.below` or `price.above` event includes the product ID, price, currency, and threshold.
@@ -77,6 +77,6 @@ if __name__ == "__main__":
     server.run(transport="http", host="127.0.0.1", port=8765)
 ```
 
-From the directory containing the script, run `uv run --no-project --with croncierge python price_server.py`. Create the example feed and subscribe. After the [first successful check](/catalog#check-a-feed), change the file’s price to `49`. The next check sends `price.below`.
+From the directory containing the script, run `uv run --no-project --with croncierge python price_server.py`. Subscribe to `item-price`, then create the example feed. The starting price of `50` produces no alert. After the [first successful check](/catalog#check-a-feed), change the file’s price to `49`. The next check sends `price.below`.
 
 A missing product or currency mismatch fails the check and preserves the previous price comparison. For [Dagster polling](/dagster#run-optional-feeds), give the sensor access to the same file.

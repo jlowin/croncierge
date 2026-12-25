@@ -19,7 +19,7 @@ _HOUR = timedelta(hours=1)
 
 class RainConfig(BaseModel):
     """Notify once per local date when NWS forecasts rain or drizzle at a US location.
-    The first check is silent. Coordinates are shared with the National Weather Service.
+    Alert on an initial match. Coordinates are shared with the National Weather Service.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -109,9 +109,9 @@ def _forecast(
     if expected != end:
         raise ValueError("Incomplete hourly NWS forecast.")
     # The cursor records the latest date already handled, even after inbox deletion.
-    if cursor is None:
-        return Batch((day if peak else day - timedelta(days=1)).isoformat())
-    if peak is None or day <= date.fromisoformat(cursor):
+    if cursor is None and peak is None:
+        return Batch((day - timedelta(days=1)).isoformat())
+    if peak is None or (cursor and day <= date.fromisoformat(cursor)):
         return None
     return Batch(day.isoformat(), {day.isoformat(): peak})
 
