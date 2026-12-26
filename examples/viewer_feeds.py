@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from croncierge import FEED_EVENT, FeedEvent
 from croncierge.definitions import PUBLIC_TYPES
+from croncierge.feed_provider import creation_tool_name
 from croncierge.models import Topic
 from croncierge.weather import RainConfig
 from examples.worker import Conflict, Worker
@@ -40,16 +41,22 @@ class Watches:
         self.ready: set[str] = set()
 
     async def discover(self):
-        listing = await self.worker._call("list_feed_types", {})
-        for form in listing["result"]:
-            kind = form["type"]
-            if kind not in TARGETS or form["publishable"]:
+        tools = {t.name: t.input_schema for t in await self.worker.client.list_tools()}
+        for kind, targets in TARGETS.items():
+            schema = tools.get(creation_tool_name(kind))
+            if not schema:
                 continue
-            schema = form["config_schema"]
-            targets = TARGETS[kind]
-            fields = schema["properties"]
-            if set(fields) != {*targets, "every"}:
+            properties = schema.get("properties", {})
+            if set(properties) != {
+                *targets,
+                "every",
+                "name",
+                "inbox",
+                "retention",
+                "preview",
+            }:
                 continue
+            fields = {k: properties[k] for k in (*targets, "every")}
             if kind == "incidents" and not fields["service"].get("enum"):
                 continue
             if all(
@@ -87,14 +94,17 @@ class Watches:
         # Validate locally as well as at the server, even with --url.
         model = RainConfig if kind == "rain" else PUBLIC_TYPES[kind]
         settings = model.model_validate(data["config"])
-        params = {**data, "config": settings.model_dump(mode="json")}
+        config = settings.model_dump(mode="json")
+        expected = {**data, "config": config}
+        tool = creation_tool_name(kind)
+        params = {"name": name, "inbox": data["inbox"], **config}
         # Preview resolves the exact event types without starting the producer.
-        preview = await self.worker._call("create_feed", {**params, "preview": True})
+        preview = await self.worker._call(tool, {**params, "preview": True})
         if (
             preview.get("preview") is not True
             or not preview.get("events")
             or preview.get("publishable") is not False
-            or any(preview.get(k) != v for k, v in params.items())
+            or any(preview.get(k) != v for k, v in expected.items())
         ):
             raise Conflict("Unexpected feed preview. Check the server before retrying.")
         arguments = {"feeds": [name], "types": list(preview["events"])}
@@ -116,14 +126,14 @@ class Watches:
             if task.done():
                 await task
             cursor = subscription.cursor
-            receipt = await self.worker._call("create_feed", params)
+            receipt = await self.worker._call(tool, params)
             if task.done():
                 await task
             if (
                 receipt.get("preview") is not False
                 or receipt.get("events") != preview["events"]
                 or receipt.get("publishable") is not False
-                or any(receipt.get(k) != v for k, v in params.items())
+                or any(receipt.get(k) != v for k, v in expected.items())
             ):
                 raise Conflict(
                     "Unexpected feed receipt. Check the server before retrying."
@@ -141,7 +151,7 @@ class Watches:
         self.probes[key] = asyncio.create_task(self._first_check(key))
         self.worker.report(
             "created",
-            tool="create_feed",
+            tool=tool,
             request=params,
             receipt=receipt,
             cursor=cursor,

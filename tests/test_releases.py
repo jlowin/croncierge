@@ -286,7 +286,7 @@ async def test_publishing_to_release_feed_does_not_forge_release(tmp_path, live_
         message = {"message": "FastMCP 99.0.0", "context": {"version": "99.0.0"}}
         with pytest.raises(ToolError):
             await client.call_tool("publish", {"feed": "fastmcp", **message})
-        await client.call_tool("create_feed", {"name": "pypi.release"})
+        await client.call_tool("create_topic", {"name": "pypi.release"})
         await client.call_tool("publish", {"feed": "pypi.release", **message})
         assert not (
             await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)

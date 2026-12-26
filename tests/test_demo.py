@@ -111,18 +111,19 @@ async def test_demo_connects_independent_processes_and_verifies_saved_event(
         "types": ["clock.fired"],
     }
     request = trace["caller"]["request"]
-    assert request["name"] == schedule["name"] and request["type"] == "clock"
+    assert trace["caller"]["tool"] == "create_clock"
+    assert request["name"] == schedule["name"]
     assert event["name"] == FEED_EVENT
     assert event["data"] == {
         "feed": schedule["name"],
         "type": "clock.fired",
         "payload": {
             "note": note,
-            "context": request["config"]["context"],
+            "context": request["context"],
             "scheduled_for": schedule["next_at"],
         },
     }
-    assert request["config"]["context"] == schedule["config"]["context"]
+    assert request["context"] == schedule["config"]["context"]
     assert event["eventId"] == trace["saved"]["event_id"]
     [path] = (tmp_path / ".croncierge" / "demo").glob("*.json")
     assert Path(trace["saved"]["path"]) == path
@@ -403,8 +404,8 @@ async def test_ctrl_c_cleans_up_only_the_viewer_schedules(tmp_path, monkeypatch)
         Client(base + "/mcp") as owner,
     ):
         original = await owner.call_tool(
-            "create_feed",
-            {"name": "other-project", "type": "clock", "config": {"when": "in 30m"}},
+            "create_clock",
+            {"name": "other-project", "when": "in 30m"},
         )
         demo = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -531,7 +532,7 @@ async def test_feed_watch_is_scoped_and_uses_real_mcp_push(
         worker = Worker(client, client, "unused", tmp_path, report)
         watches = Watches(worker, external=external)
         await watches.discover()
-        await client.call_tool("create_feed", {"name": "unrelated"})
+        await client.call_tool("create_topic", {"name": "unrelated"})
         receipt = await watches.add(
             {
                 "name": "fastmcp-github",
@@ -553,6 +554,13 @@ async def test_feed_watch_is_scoped_and_uses_real_mcp_push(
             )
             assert item["listening"]
             assert log[0][0] == "created" and log[0][1]["cursor"] is not None
+            assert log[0][1]["tool"] == "create_github_feed"
+            assert log[0][1]["request"] == {
+                "name": "fastmcp-github",
+                "inbox": True,
+                "repository": "prefecthq/fastmcp",
+                "every": "20m",
+            }
             release.set()
             await asyncio.wait_for(observed.wait(), timeout=5)
             assert [v["event"]["data"]["feed"] for k, v in log if k == "observed"] == [
@@ -834,7 +842,7 @@ async def test_viewer_holds_first_rain_match_until_create_returns(
 
         async def delay_receipt(tool, args):
             receipt = await original_call(tool, args)
-            if tool == "create_feed" and not args.get("preview"):
+            if tool == "create_weather_feed" and not args.get("preview"):
                 await received.wait()
                 assert not events and not watches.listeners and not watches.snapshot()
             return receipt
@@ -891,7 +899,7 @@ async def test_viewer_does_not_attach_on_failed_creation(
         original_call = worker._call
 
         async def competing_create(tool, args):
-            if tool == "create_feed" and not args.get("preview"):
+            if tool == "create_pypi_feed" and not args.get("preview"):
                 if failure == "cancelled":
                     raise asyncio.CancelledError
                 if failure == "conflict":

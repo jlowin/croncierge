@@ -63,7 +63,7 @@ async def test_direct_publishes_and_mcp_tool_calls_share_one_broker(tmp_path):
             published.model_dump(mode="json")
         ]
 
-        await client.call_tool("create_feed", {"name": "handoff", "inbox": True})
+        await client.call_tool("create_topic", {"name": "handoff", "inbox": True})
         response = await client.call_tool(
             "publish",
             {"feed": "handoff", "message": "From MCP", "context": {"ticket": 12}},
@@ -197,7 +197,7 @@ async def test_feed_object_management_and_mcp_use_same_state(tmp_path):
         await inbox.resume()
         assert (await inbox.get()).status == "active"
 
-        await client.call_tool("create_feed", {"name": "regular"})
+        await client.call_tool("create_topic", {"name": "regular"})
         regular = await server.get_feed("regular")
         await regular.update(retention="2h")
         detail = await client.call_tool("get_feed", {"name": "regular"})

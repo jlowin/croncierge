@@ -65,9 +65,23 @@ async def test_default_server_advertises_broker_without_installed_catalog_feeds(
         assert [event.name for event in await list_events(client)] == [FEED_EVENT]
         feeds = await client.call_tool("list_feeds", {})
         assert feeds.structured_content == {"result": []}
-        types = await client.call_tool("list_feed_types", {})
-        assert types.structured_content is not None
-        available = {item["type"]: item for item in types.structured_content["result"]}
+        tools = {tool.name for tool in await client.list_tools()}
+        assert {
+            "create_topic",
+            "create_clock",
+            "create_aggregate",
+            "create_pypi_feed",
+        } <= tools
+        assert {
+            "create_feed",
+            "list_catalog",
+            "list_feed_types",
+            "create_catalog_feed",
+        }.isdisjoint(tools)
+        available = {
+            item.type: item.model_dump(mode="json")
+            for item in await server.list_feed_types()
+        }
         assert {"topic", "clock", "aggregate", "catalog"} <= available.keys()
         assert available["topic"]["publishable"]
         assert not available["catalog"]["publishable"]
@@ -75,7 +89,7 @@ async def test_default_server_advertises_broker_without_installed_catalog_feeds(
         assert "source" in available["catalog"]["config_schema"]["properties"]
 
 
-async def test_catalog_tool_searches_source_and_description_offline(
+async def test_python_catalog_searches_source_and_description_offline(
     tmp_path, monkeypatch
 ):
     def unexpected_read(*args, **kwargs):
@@ -83,36 +97,36 @@ async def test_catalog_tool_searches_source_and_description_offline(
 
     monkeypatch.setattr("croncierge.catalog._client", unexpected_read)
     monkeypatch.setattr("croncierge.releases._client", unexpected_read)
-    async with Client(create_server(tmp_path / "agenda.db")) as client:
-        result = await client.call_tool("list_catalog", {})
-        rows = {row["source"]: row for row in result.structured_content["result"]}
-        assert CATALOG_SAMPLE <= rows.keys()
-        assert all(row["feed"] is row["status"] is None for row in rows.values())
-        assert rows["fastmcp"] == {
-            "source": "fastmcp",
-            "description": "Stable FastMCP releases on PyPI",
-            "every_seconds": get_feed("fastmcp").every,
-            "kinds": ["major", "minor", "patch"],
-            "feed": None,
-            "status": None,
-        }
-        for query in ("FASTMCP", "sTaBlE FaStMcP ReLeAsEs"):
-            result = await client.call_tool("list_catalog", {"query": query})
-            assert result.structured_content["result"] == [rows["fastmcp"]]
-        result = await client.call_tool(
-            "list_catalog", {"query": "no-source-by-this-name"}
-        )
-        assert result.structured_content["result"] == []
-        with pytest.raises(ToolError, match="list_catalog"):
-            await client.call_tool(
-                "create_feed",
-                {"name": "missing", "type": "catalog", "config": {"source": "nope"}},
-            )
+    server = create_server(tmp_path / "agenda.db")
+    rows = {
+        row.source: row.model_dump(mode="json") for row in await server.list_catalog()
+    }
+    assert CATALOG_SAMPLE <= rows.keys()
+    assert all(row["feed"] is row["status"] is None for row in rows.values())
+    assert rows["fastmcp"] == {
+        "source": "fastmcp",
+        "description": "Stable FastMCP releases on PyPI",
+        "every_seconds": get_feed("fastmcp").every,
+        "kinds": ["major", "minor", "patch"],
+        "feed": None,
+        "status": None,
+    }
+    for query in ("FASTMCP", "sTaBlE FaStMcP ReLeAsEs"):
+        assert [
+            row.model_dump(mode="json") for row in await server.list_catalog(query)
+        ] == [rows["fastmcp"]]
+    assert await server.list_catalog("no-source-by-this-name") == []
+    with pytest.raises(ValueError, match="Unknown feed"):
+        await server.create_feed("missing", type="catalog", config={"source": "nope"})
 
 
-async def test_disable_catalog_hides_catalog_tool(tmp_path):
+async def test_disable_catalog_hides_public_create_tools(tmp_path):
     async with Client(create_server(tmp_path / "agenda.db", catalog=False)) as client:
-        assert "list_catalog" not in {tool.name for tool in await client.list_tools()}
+        assert {
+            tool.name
+            for tool in await client.list_tools()
+            if tool.name.startswith("create_")
+        } == {"create_topic", "create_clock", "create_aggregate"}
 
 
 async def test_installed_fastmcp_feed_exposes_typed_schema(tmp_path, monkeypatch):
@@ -145,14 +159,10 @@ async def test_dynamic_catalog_feed_can_be_paused_and_resumed(tmp_path, monkeypa
         return None
 
     monkeypatch.setattr(type(get_feed("fastmcp")), "poll", read)
-    async with Client(create_server(tmp_path / "agenda.db")) as client:
-        await client.call_tool(
-            "create_feed",
-            {
-                "name": "release-watch",
-                "type": "catalog",
-                "config": {"source": "fastmcp"},
-            },
+    server = create_server(tmp_path / "agenda.db")
+    async with Client(server) as client:
+        await server.create_feed(
+            "release-watch", type="catalog", config={"source": "fastmcp"}
         )
         for paused, expected in [(True, "paused"), (False, "active")]:
             await client.call_tool(
@@ -165,19 +175,14 @@ async def test_dynamic_catalog_feed_can_be_paused_and_resumed(tmp_path, monkeypa
             assert details["config"] == {"source": "fastmcp"}
             assert set(details["events"]) == {"pypi.release"}
             for query in ("faStMcP", "RELEASE-WATCH"):
-                rows = await client.call_tool("list_catalog", {"query": query})
-                [row] = rows.structured_content["result"]
+                [entry] = await server.list_catalog(query)
+                row = entry.model_dump(mode="json")
                 assert row["source"] == "fastmcp"
                 assert row["feed"] == "release-watch"
                 assert row["status"] == expected
-        with pytest.raises(ToolError, match="release-watch"):
-            await client.call_tool(
-                "create_feed",
-                {
-                    "name": "duplicate",
-                    "type": "catalog",
-                    "config": {"source": "fastmcp"},
-                },
+        with pytest.raises(ValueError, match="release-watch"):
+            await server.create_feed(
+                "duplicate", type="catalog", config={"source": "fastmcp"}
             )
         with pytest.raises(ToolError, match="release-watch"):
             await client.call_tool("get_feed", {"name": "fastmcp"})

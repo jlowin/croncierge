@@ -20,17 +20,14 @@ For a dollar alert, the price must be strictly above or below the amount you cho
   {"feeds": ["msft-move"]}
   ```
 
-  Use [`create_feed`](/reference/tools#create_feed) with exactly one of `percent`, `above`, or `below`. Use `2` for a rise of at least 2% or `-2` for a decline of at least 2%.
+  Use [`create_stock_feed`](/reference/tools#more-feed-tools) with exactly one of `percent`, `above`, or `below`. Use `2` for a rise of at least 2% or `-2` for a decline of at least 2%.
 
-  ```json create_feed
+  ```json create_stock_feed
   {
     "name": "msft-move",
-    "type": "stock",
-    "config": {
-      "symbol": "MSFT",
-      "percent": 2,
-      "every": "5m"
-    }
+    "symbol": "MSFT",
+    "percent": 2,
+    "every": "5m"
   }
   ```
 

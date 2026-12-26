@@ -18,17 +18,13 @@ async def client(tmp_path):
         yield client
 
 
-async def call(client, tool, **arguments):
+async def call(client, tool, /, **arguments):
     return (await client.call_tool(tool, arguments)).structured_content
 
 
 async def clock(client, name="release-review", **config):
     return await call(
-        client,
-        "create_feed",
-        name=name,
-        type="clock",
-        config={"when": "every 15m", **config},
+        client, "create_clock", name=name, **{"when": "every 15m", **config}
     )
 
 
@@ -39,11 +35,17 @@ async def listing(client, **filters):
 async def test_standalone_tool_surface(client):
     tools = {tool.name: tool for tool in await client.list_tools()}
     assert set(tools) == {
-        "list_catalog",
-        "list_feed_types",
         "list_feeds",
         "get_feed",
-        "create_feed",
+        "create_clock",
+        "create_topic",
+        "create_aggregate",
+        "create_pypi_feed",
+        "create_npm_feed",
+        "create_github_feed",
+        "create_incident_feed",
+        "create_earthquake_feed",
+        "create_weather_feed",
         "update_feed",
         "delete_feed",
         "publish",
@@ -51,8 +53,6 @@ async def test_standalone_tool_surface(client):
         "delete_event",
     }
     for name in (
-        "list_catalog",
-        "list_feed_types",
         "list_feeds",
         "get_feed",
         "list_events",
@@ -62,8 +62,28 @@ async def test_standalone_tool_surface(client):
         assert tools[name].annotations.destructive_hint
         assert tools[name].annotations.idempotent_hint
     for name, fields in {
-        "list_catalog": {"query"},
-        "create_feed": {"name", "type", "config", "inbox", "retention", "preview"},
+        "create_clock": {
+            "name",
+            "when",
+            "timezone",
+            "start",
+            "until",
+            "note",
+            "context",
+            "inbox",
+            "retention",
+            "preview",
+        },
+        "create_topic": {"name", "inbox", "retention", "preview"},
+        "create_aggregate": {"name", "sources", "inbox", "retention", "preview"},
+        "create_pypi_feed": {
+            "name",
+            "package",
+            "every",
+            "inbox",
+            "retention",
+            "preview",
+        },
         "update_feed": {"name", "config", "paused", "snooze_until", "retention"},
         "list_feeds": {"type", "status", "inbox", "limit", "offset"},
         "publish": {"feed", "message", "context"},
@@ -99,11 +119,11 @@ async def test_preview_is_read_only_and_matches_anchored_creation(client):
         "start": start.isoformat(),
         "until": (start + timedelta(minutes=15)).isoformat(),
     }
-    args = {"name": "release-review", "type": "clock", "config": config}
-    preview = await call(client, "create_feed", **args, preview=True)
+    args = {"name": "release-review", **config}
+    preview = await call(client, "create_clock", **args, preview=True)
     assert preview["preview"] is True
     assert await listing(client) == []
-    receipt = await call(client, "create_feed", **args)
+    receipt = await call(client, "create_clock", **args)
     assert receipt["preview"] is False
     assert receipt["upcoming"] == preview["upcoming"]
     assert [datetime.fromisoformat(t) for t in receipt["upcoming"]] == [
@@ -116,27 +136,26 @@ async def test_preview_is_read_only_and_matches_anchored_creation(client):
 
 
 async def test_aggregate_preview_checks_dependencies_without_creating_a_feed(client):
-    args = {"name": "combined", "type": "aggregate", "config": {"sources": ["source"]}}
+    args = {"name": "combined", "sources": ["source"]}
     with pytest.raises(ToolError):
-        await call(client, "create_feed", **args, preview=True)
+        await call(client, "create_aggregate", **args, preview=True)
     assert await listing(client) == []
 
-    await call(client, "create_feed", name="source")
-    preview = await call(client, "create_feed", **args, preview=True)
+    await call(client, "create_topic", name="source")
+    preview = await call(client, "create_aggregate", **args, preview=True)
     assert preview["preview"] is True
     assert set(preview["events"]) == {"message.published"}
     assert [feed["name"] for feed in await listing(client)] == ["source"]
 
 
 async def test_preview_rejects_duplicate_feed_name_without_overwriting_it(client):
-    await call(client, "create_feed", name="original")
+    await call(client, "create_topic", name="original")
     with pytest.raises(ToolError):
         await call(
             client,
-            "create_feed",
+            "create_clock",
             name="original",
-            type="clock",
-            config={"when": "in 1h"},
+            when="in 1h",
             preview=True,
         )
     [original] = await listing(client)
@@ -164,7 +183,7 @@ async def test_one_shot_receipt_has_only_its_deadline(client):
 async def test_name_collision_keeps_existing_definition(client):
     original = await clock(client, when="in 1h")
     with pytest.raises(ToolError):
-        await call(client, "create_feed", name="release-review", type="topic")
+        await call(client, "create_topic", name="release-review")
     saved = await call(client, "get_feed", name="release-review")
     assert saved["type"] == "clock"
     assert saved["next_at"] == original["next_at"]
@@ -174,7 +193,7 @@ async def test_listing_filters_intersect_and_pagination_is_alphabetical(client):
     await clock(client, "zebra", when="in 1h")
     await call(client, "update_feed", name="zebra", paused=True)
     await clock(client, "aardvark", when="in 2h")
-    await call(client, "create_feed", name="moose", inbox=True)
+    await call(client, "create_topic", name="moose", inbox=True)
     assert [item["name"] for item in await listing(client, limit=2)] == [
         "aardvark",
         "moose",
@@ -254,21 +273,23 @@ async def test_failed_edit_keeps_the_original_definition(client, changes):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"config": {"when": "in 1h", "url": "https://example.invalid"}},
-        {"config": {"when": "in 1h", "tool": "publish"}},
-        {"config": {"when": "in 1h", "token": "secret"}},
-        {"config": {"when": "in 1h", "owner": "abc"}},
+        {"url": "https://example.invalid"},
+        {"tool": "publish"},
+        {"token": "secret"},
+        {"owner": "abc"},
+        {"type": "clock"},
+        {"config": {"note": "Nested settings"}},
         {"name": "with spaces"},
         {"name": ""},
-        {"config": {"when": "in 1h", "note": "x" * 4097}},
-        {"config": {"when": "0 9 * * 1-5"}},
+        {"note": "x" * 4097},
+        {"when": "0 9 * * 1-5"},
         {"inbox": True, "retention": "1h"},
     ],
 )
 async def test_invalid_create_cannot_leave_a_feed_behind(client, overrides):
-    args = {"name": "alarm", "type": "clock", "config": {"when": "in 1h"}}
+    args = {"name": "alarm", "when": "in 1h"}
     with pytest.raises(ToolError):
-        await call(client, "create_feed", **(args | overrides))
+        await call(client, "create_clock", **(args | overrides))
     assert await listing(client) == []
 
 

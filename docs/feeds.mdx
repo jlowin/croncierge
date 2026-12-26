@@ -1,9 +1,18 @@
 ---
 title: "Build a feed in Python"
-description: "Attach feeds to a server, run a periodic check, or forward events from another MCP server."
+description: "Install a feed or give agents an MCP tool to create their own feeds from your Python code."
 ---
 
-A feed is a named source of events. An agent can [create one over MCP](/reference/tools#create_feed) using a type the operator has made available. In Python, create the feeds and attach them to a `Croncierge` server. The server provides storage, runs any producers, and serves MCP clients.
+A feed is a named source of events. When you build one in Python, you choose who supplies its settings.
+
+- Pass a **feed instance** in `feeds=[...]` when you know what to watch. Clients can [subscribe](/subscriptions) to it by name as soon as the server starts.
+- Register a **[feed type](#offer-a-configurable-type)** in `feed_types=[...]` when clients should choose the settings. Croncierge turns your Pydantic model into an MCP tool such as `create_wheels_feed`.
+
+In both cases, Croncierge stores the events and delivers them through [`feed.event`](/reference/event). The server handles MCP registration.
+
+## Install a feed
+
+This server starts with a topic for engineering updates, a weekday clock, and an inbox that collects both.
 
 ```python
 from croncierge import Clock, Croncierge, Feed, Inbox
@@ -41,7 +50,9 @@ Run the server to start clocks, periodic checks, upstream subscriptions and deli
 
 ## Write a feed
 
-A periodic feed implements `poll` and declares the payload models it can return. The interval belongs to each instance. The following implementation watches `dist/` for new or rebuilt Python wheels. Save it as `wheels.py` in the root of a Python package.
+This feed watches `dist/` for new or rebuilt Python wheels. The first check records the files already there. Each later check returns a `WheelBuilt` payload for every file that appeared or changed.
+
+Declare the event name and its Pydantic model in `event_models`. Here, `wheel.built` identifies the event and `WheelBuilt` describes the fields a subscriber receives. Save the example as `wheels.py` in the root of a Python package.
 
 ```python wheels.py
 import asyncio
@@ -88,6 +99,8 @@ if __name__ == "__main__":
 2. In a second terminal, run `uvx croncierge listen local-wheels --url http://127.0.0.1:8766/mcp`.
 3. Once the listener is ready, run `uv build --wheel` in the package root. The next check sends `wheel.built` with the filename in `data.payload.file`.
 
+The server runs one feed named `local-wheels` every second. The [`get_feed`](/reference/tools#get_feed) result for `local-wheels` includes the JSON schema for `wheel.built` under `events`. Installing this instance lets clients use it without giving them a tool to create more wheel feeds.
+
 When a feed declares one event type, return the Pydantic payload directly. If it declares several, wrap each payload with its name, for example `NamedEvent("wheel.built", WheelBuilt(file=name))`. Croncierge validates the payload and adds the [`feed.event` envelope](/reference/event).
 
 To accept messages alongside builds, instantiate `WheelFeed("local-wheels", every=1, publishable=True)`. The same subscription receives `wheel.built` from the producer and `message.published` from publishers. A publisher cannot impersonate a build. Use `types` in the subscription to select just one.
@@ -108,7 +121,9 @@ Only the operator installs feed code. Keep credentials out of saved configuratio
 
 ## Offer a configurable type
 
-To let clients choose how often to check for wheels, register a `FeedType`. A [Pydantic](https://docs.pydantic.dev/) model validates each client’s settings and a factory builds a feed from them. In `wheels.py`, replace the `builds` and `server` assignments with the following code. Keep the call to `server.run` at the end.
+To let an agent choose the feed name and check interval, register a `FeedType`. It takes a type name, a [Pydantic](https://docs.pydantic.dev/) model for the tool arguments, and a function that builds a feed from the validated settings.
+
+In `wheels.py`, replace the `builds` and `server` assignments with the following code. Keep `WheelFeed` and the call to `server.run`.
 
 ```python
 from croncierge import FeedType
@@ -116,7 +131,9 @@ from pydantic import Field
 
 
 class Settings(BaseModel):
-    seconds: int = Field(default=60, ge=5, le=3600)
+    """Watch the server’s dist directory for new or rebuilt Python wheels."""
+
+    seconds: int = Field(default=60, ge=5, le=3600, description="Seconds between checks.")
 
 
 def build_wheels(settings: Settings) -> WheelFeed:
@@ -127,17 +144,25 @@ wheel_type = FeedType("wheels", Settings, build_wheels, cadence_field="seconds")
 server = Croncierge("checks.db", feed_types=[wheel_type])
 ```
 
-Restart the server. A client can now discover `wheels` with [`list_feed_types`](/reference/tools#list_feed_types) and ask for a check every 30 seconds.
+Restart the server. Croncierge adds `create_wheels_feed` to the client’s [MCP tool list](/reference/tools#discover-tools). The model’s docstring describes the tool. Its `seconds` field gives clients the default and allowed range. Checks begin when a client calls the tool.
 
-```json create_feed
-{"name": "builds", "type": "wheels", "config": {"seconds": 30}}
+For example, call `create_wheels_feed` to start a feed named `builds` that checks every 30 seconds.
+
+```json create_wheels_feed
+{"name": "builds", "seconds": 30}
 ```
 
-Subscribe to `feed.event` with `{"feeds":["builds"]}`. The client chooses the feed name (`builds`) and the factory supplies the interval (`every=settings.seconds`).
+The receipt includes `config: {"seconds": 30}` and the same `wheel.built` schema as the installed instance. Subscribe to `feed.event` with `{"feeds":["builds"]}`. Each new wheel arrives with `data.feed` set to `builds`, `data.type` set to `wheel.built`, and the file name in `data.payload.file`.
 
 Setting `cadence_field="seconds"` tells Croncierge to keep the checkpoint when a client changes only `seconds` with [`update_feed`](/reference/tools#update_feed). Use it only for a setting that affects how often you check the same source.
 
-Discovery can call the factory to inspect schemas. Keep it quick and free of side effects. Do file and network access in `poll`. A producer running in the server can call `await self.get()` and `await self.list_events()` to inspect its own instance. To run checks in [Dagster](/dagster#use-custom-python-feeds), register the factory there too.
+Croncierge can call the factory to inspect event schemas. Keep it quick and free of side effects. Do file and network access in `poll`. A producer running in the server can call `await self.get()` and `await self.list_events()` to inspect its own instance. To run checks in [Dagster](/dagster#use-custom-python-feeds), register the factory there too.
+
+<Accordion title="Choose names for a custom tool">
+  Use a short type name such as `wheels` for a predictable tool name. Choose a unique type name. Croncierge rejects duplicate types and reserves its built-in types. A long name, punctuation, or a conflict with a built-in tool name can give the generated tool a suffix. Use the exact name returned by `tools/list`.
+
+  Croncierge supplies `name`, `inbox`, `retention`, and `preview` on every creation tool. If your model uses one of those names, Croncierge groups the model’s fields under `config` so the two values stay separate.
+</Accordion>
 
 When a new version of a factory rejects saved settings, the feed becomes `unavailable`. Its history remains available while the operator corrects the configuration with `update_feed`.
 
@@ -154,7 +179,7 @@ An `MCPFeed` subscribes to another MCP server. Its `transform` method can filter
 Start a separate Croncierge server on port 8765 with `uvx croncierge` and create the upstream feed once.
 
 ```bash
-uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=builds
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_topic name=builds
 ```
 
 Save this second server as `reviews.py`.

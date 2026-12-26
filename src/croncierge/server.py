@@ -18,6 +18,7 @@ from .broker import Broker
 from .catalog import available_feeds, catalog_id, resolve_source
 from .definitions import DEFAULT_RETENTION, Definition, FeedType, Producer, Retention
 from .events import FEED_EVENT, event_schema
+from .feed_provider import FeedProvider
 from .feeds import Clock, Feed, FeedActions, FeedCheck, MCPFeed
 from .messages import Text
 from .models import Context, Topic
@@ -254,14 +255,16 @@ class Croncierge(FastMCP):
             catalog=catalog,
             scheduler=scheduler,
         )
-        instructions = _FEED_INSTRUCTIONS
+        instructions = (
+            "Use the creation tool for the desired feed and pass its settings directly. "
+            "For scheduled callbacks use create_clock. "
+        )
         if catalog:
-            instructions = (
-                'Call create_feed directly for a known type, such as type="pypi" '
-                'with config={"package":"fastmcp","every":"10m"}. '
-                "Use list_feed_types when you need the available types or their settings. "
-                "Subscribe by the local feed name.\n" + instructions
+            instructions += (
+                'For example, call create_pypi_feed with {"name":"fastmcp-pypi",'
+                '"package":"fastmcp","every":"10m"}. '
             )
+        instructions += _FEED_INSTRUCTIONS
         super().__init__(
             "Croncierge",
             instructions=instructions,
@@ -272,22 +275,20 @@ class Croncierge(FastMCP):
         if feeds:
             self._attach(feeds)
         for method in (
-            self.list_feed_types,
             self.list_feeds,
             self.get_feed,
             self.list_events,
         ):
             self.tool(method, annotations={"readOnlyHint": True})
-        if catalog:
-            self.tool(self.list_catalog, annotations={"readOnlyHint": True})
+        self.add_provider(FeedProvider(self.create_feed, self._broker.models))
         for method in (self.delete_feed, self.delete_event):
             self.tool(
                 method, annotations={"destructiveHint": True, "idempotentHint": True}
             )
-        for method in (self.create_feed, self.publish):
-            self.tool(
-                method, annotations={"destructiveHint": False, "idempotentHint": False}
-            )
+        self.tool(
+            self.publish,
+            annotations={"destructiveHint": False, "idempotentHint": False},
+        )
         self.tool(self.update_feed)
 
     def add_feed(self, feed: Attached) -> Attached:
@@ -501,8 +502,10 @@ class Croncierge(FastMCP):
         snooze_until: str | None = None,
         retention: Retention | None = None,
     ) -> FeedDetails:
-        """Patch configuration, pause or resume. Snooze a clock to a delay like
-        'in 1h' or an ISO time, then resume its cadence. Changing a clock rule
+        """Use get_feed for current settings. Pass only changed settings inside
+        config, e.g. config={"every":"10m"}.
+        Set paused to pause or resume. Snooze a clock to a delay like 'in 1h'
+        or an ISO time, then resume its cadence. Changing a clock rule
         recomputes future times. Retention changes apply to new events only."""
         return await self._feed(name).update(
             config=config, paused=paused, snooze_until=snooze_until, retention=retention

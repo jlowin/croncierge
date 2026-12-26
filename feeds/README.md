@@ -26,26 +26,23 @@ The first check skips existing versions. On later checks, Croncierge sends each 
 
 A rain feed can alert on the first check if the forecast already qualifies. To [catch the first alert](../docs/subscriptions.mdx#catch-the-first-alert), subscribe to the feed name before you create it.
 
-Releases, service incidents, earthquakes, and US weather work on a default server. Your agent can use [`list_feed_types`](../docs/reference/tools.mdx#list_feed_types) to see which other sources your operator has enabled.
+Releases, service incidents, earthquakes, and US weather work on a default server. Your agent’s [MCP tool list](../docs/reference/tools.mdx#discover-tools) shows the other sources your operator has enabled.
 
 ## Start a feed
 
-If you’re using an MCP client directly, this [`create_feed`](../docs/reference/tools.mdx#create_feed) request checks FastMCP on PyPI every ten minutes.
+If you’re using an MCP client directly, this [`create_pypi_feed`](../docs/reference/tools.mdx#create_pypi_feed) request checks FastMCP on PyPI every ten minutes.
 
 ```json
 {
   "name": "fastmcp-releases",
-  "type": "pypi",
-  "config": {
-    "package": "fastmcp",
-    "every": "10m"
-  }
+  "package": "fastmcp",
+  "every": "10m"
 }
 ```
 
 Subscribe to `feed.event` with `{"feeds":["fastmcp-releases"]}`. The first successful check records existing versions. Later checks report new stable versions. Set `every` to a whole number of minutes, hours, or days from `1m` through `365d`.
 
-To follow [FastMCP on GitHub](../docs/catalog.mdx#configure-a-feed) too, create a `github` feed named `fastmcp-github` with `{"repository":"PrefectHQ/fastmcp","every":"30m"}` in `config`. A PyPI upload and a GitHub release can each send a callback for the same version.
+To follow [FastMCP on GitHub](../docs/catalog.mdx#configure-a-feed) too, call `create_github_feed` with `{"name":"fastmcp-github","repository":"PrefectHQ/fastmcp","every":"30m"}`. A PyPI upload and a GitHub release can each send a callback for the same version.
 
 ## Choose feeds at startup
 
@@ -63,6 +60,8 @@ To follow uv releases, subscribe to `feed.event` with `{"feeds":["github/astral-
 An external scheduler can call `get_feed("github/astral-sh/uv")` from the `croncierge` package and [read that source once per run](../docs/feeds.mdx#run-a-single-check). A separate worker can forward selected facts using the `publish` tool. That path sends `message.published`, so subscribers can tell it apart from a server-installed feed.
 
 ## Add a feed
+
+To install a feed with settings you choose, pass the instance to `Croncierge` in `feeds=[...]`. To let clients supply the settings, register a [`FeedType`](../docs/feeds.mdx#offer-a-configurable-type) in `feed_types=[...]`. Croncierge generates the MCP tool from your settings model and uses the feed’s event models to validate callbacks.
 
 | Source | What to implement |
 | --- | --- |

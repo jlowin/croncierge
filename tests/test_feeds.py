@@ -99,7 +99,7 @@ async def test_one_poller_fans_out_to_two_clients_with_direct_messages(tmp_path)
         # The feed starts while connected, before either client asks for any events.
         assert await upstream.requests.get() is None
         async with client(server) as second:
-            await second.call_tool("create_feed", {"name": "review-requests"})
+            await second.call_tool("create_topic", {"name": "review-requests"})
             direct, first_cursor = await next_push(
                 first, FEED_EVENT, MESSAGES, stack, tasks
             )
@@ -230,8 +230,8 @@ async def test_failed_batch_rolls_back_without_stalling_clock(tmp_path):
 
         alarm, _ = await next_push(host, FEED_EVENT, ALARMS, stack, tasks)
         await host.call_tool(
-            "create_feed",
-            {"name": "review-clock", "type": "clock", "config": {"when": "in 1s"}},
+            "create_clock",
+            {"name": "review-clock", "when": "in 1s"},
         )
         assert (await alarm).data["feed"] == "review-clock"
 

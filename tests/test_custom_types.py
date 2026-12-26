@@ -107,8 +107,8 @@ async def connected(
 def config(name: str, repository: str, every: float) -> dict:
     return {
         "name": name,
-        "type": "repository",
-        "config": {"repository": repository, "every": every},
+        "repository": repository,
+        "every": every,
     }
 
 
@@ -117,12 +117,15 @@ async def test_registered_type_preview_cadences_and_shared_producer(
 ):
     path = tmp_path / "broker.db"
     async with connected(path, factory) as (first, second):
-        types = await first.call_tool("list_feed_types")
-        assert "repository" in {item.type for item in types.data}
-        assert "catalog" not in {item.type for item in types.data}
+        tools = {tool.name: tool for tool in await first.list_tools()}
+        assert {"create_catalog_feed", "create_pypi_feed"}.isdisjoint(tools)
+        schema = tools["create_repository_feed"].input_schema
+        assert set(schema["required"]) == {"name", "repository", "every"}
 
         settings = config("fast-watch", "org/fast", 0.025)
-        preview = await first.call_tool("create_feed", {**settings, "preview": True})
+        preview = await first.call_tool(
+            "create_repository_feed", {**settings, "preview": True}
+        )
         preview_data = preview.structured_content
         assert preview_data is not None
         assert preview_data["preview"]
@@ -139,11 +142,13 @@ async def test_registered_type_preview_cadences_and_shared_producer(
             (await poll_events_mcp(host, FEED_EVENT, arguments)).cursor
             for host in (first, second)
         ]
-        await first.call_tool("create_feed", settings)
+        await first.call_tool("create_repository_feed", settings)
         fast = await requests.get()
         assert (fast.repository, fast.every, fast.cursor) == ("org/fast", 0.025, None)
 
-        await first.call_tool("create_feed", config("slow-watch", "org/slow", 60))
+        await first.call_tool(
+            "create_repository_feed", config("slow-watch", "org/slow", 60)
+        )
         slow = await requests.get()
         assert (slow.repository, slow.every, slow.cursor) == ("org/slow", 60, None)
         fast.release("fast-1", "1.0")
@@ -179,7 +184,9 @@ async def test_reconfigure_restarts_from_baseline_and_restart_preserves_new_posi
 ):
     path = tmp_path / "broker.db"
     async with connected(path, factory) as (host, _):
-        await host.call_tool("create_feed", config("watch", "org/original", 0.025))
+        await host.call_tool(
+            "create_repository_feed", config("watch", "org/original", 0.025)
+        )
         first = await requests.get()
         first.release("old-checkpoint", "old-version")
         old = await requests.get()
@@ -221,7 +228,7 @@ async def test_pause_cancels_poll_and_delete_cancels_resumed_producer(
 ):
     path = tmp_path / "broker.db"
     async with connected(path, factory) as (host, _):
-        await host.call_tool("create_feed", config("watch", "org/repo", 60))
+        await host.call_tool("create_repository_feed", config("watch", "org/repo", 60))
         active = await requests.get()
 
         paused = (
@@ -259,8 +266,8 @@ async def test_invalid_custom_config_is_never_persisted(
     async with connected(path, factory) as (host, _):
         with pytest.raises(ToolError):
             await host.call_tool(
-                "create_feed",
-                {"name": "invalid", "type": "repository", "config": settings},
+                "create_repository_feed",
+                {"name": "invalid", **settings},
             )
         assert not SQLiteStore(path).list_feeds()
         assert requests.empty()
@@ -278,10 +285,11 @@ async def test_clients_cannot_load_unregistered_python_types(
     path = tmp_path / "broker.db"
 
     async with connected(path, factory) as (host, _):
-        with pytest.raises(ToolError, match="Unknown feed type"):
-            await host.call_tool(
-                "create_feed", {"name": "untrusted", "type": "unregistered"}
-            )
+        assert "create_unregistered_feed" not in {
+            tool.name for tool in await host.list_tools()
+        }
+        with pytest.raises(ToolError):
+            await host.call_tool("create_unregistered_feed", {"name": "untrusted"})
         assert not marker.exists()
         assert not SQLiteStore(path).list_feeds()
         assert requests.empty()
@@ -311,7 +319,9 @@ async def test_factory_producer_can_read_its_configured_feed_from_poll(tmp_path)
 
     registered = FeedType("repository", RepositorySettings, build)
     async with connected(tmp_path / "broker.db", registered) as (host, _):
-        await host.call_tool("create_feed", config("managed-watch", "org/repo", 60))
+        await host.call_tool(
+            "create_repository_feed", config("managed-watch", "org/repo", 60)
+        )
         assert await observed == ("managed-watch", 0)
 
 

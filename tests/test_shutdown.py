@@ -73,8 +73,8 @@ async def running_server(tmp_path):
 async def test_ctrl_c_is_quiet_and_preserves_future_alarms(tmp_path):
     async with running_server(tmp_path) as client:
         result = await client.call_tool(
-            "create_feed",
-            {"name": "review", "type": "clock", "config": {"when": "in 30m"}},
+            "create_clock",
+            {"name": "review", "when": "in 30m"},
         )
     async with running_server(tmp_path) as restarted:
         listing = await restarted.call_tool("list_feeds", {})
@@ -92,8 +92,8 @@ async def test_restart_materializes_overdue_clock_and_replays_same_durable_event
     async with running_server(tmp_path) as client:
         cursor = (await poll_events_mcp(client, FEED_EVENT, filters)).cursor
         result = await client.call_tool(
-            "create_feed",
-            {"name": "review", "type": "clock", "config": {"when": "in 2s"}},
+            "create_clock",
+            {"name": "review", "when": "in 2s"},
         )
         history = await client.call_tool("list_events", {"feed": "review"})
         assert history.structured_content["events"] == []

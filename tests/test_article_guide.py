@@ -32,7 +32,7 @@ def rss(*articles):
 
 async def test_articles_guide_push_and_restart(tmp_path, monkeypatch):
     guide = dict(arguments("catalog/articles.mdx"))
-    request, filters = guide["create_feed"], guide[FEED_EVENT]
+    request, filters = guide["create_articles_feed"], guide[FEED_EVENT]
     name = request["name"]
     current = rss(FIRST, SECOND)
     served = asyncio.Queue()
@@ -83,9 +83,9 @@ async def test_articles_guide_push_and_restart(tmp_path, monkeypatch):
                 client, FEED_EVENT, filters, stack, tasks
             )
             receipt = (
-                await client.call_tool("create_feed", request)
+                await client.call_tool("create_articles_feed", request)
             ).structured_content
-            assert receipt["config"] == request["config"]
+            assert {"name": receipt["name"], **receipt["config"]} == request
             assert set(receipt["events"]) == {"article.published"}
             checked = await observe_snapshot(client)
             assert not incoming.done()

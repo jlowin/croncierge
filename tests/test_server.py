@@ -44,11 +44,11 @@ async def test_transport_filters_and_live_start(tmp_path):
     ):
         wildcard = {"all": True}
         cursor = (await poll_events_mcp(client, FEED_EVENT, wildcard)).cursor
-        await client.call_tool("create_feed", {"name": "red"})
+        await client.call_tool("create_topic", {"name": "red"})
         red = await client.call_tool("publish", {"feed": "red", "message": "Ready"})
         created = await client.call_tool(
-            "create_feed",
-            {"name": "green", "type": "clock", "config": {"when": "in 1s"}},
+            "create_clock",
+            {"name": "green", "when": "in 1s"},
         )
         stream = subscribe_events(
             client, FEED_EVENT, {"feeds": ["green"]}, delivery="push", cursor=cursor
@@ -96,12 +96,8 @@ async def test_transport_filters_and_live_start(tmp_path):
 async def test_successful_creation_matches_saved_clock_at_calendar_limit(tmp_path):
     async with Client(create_server(tmp_path / "calendar.db")) as client:
         result = await client.call_tool(
-            "create_feed",
-            {
-                "name": "archive",
-                "type": "clock",
-                "config": {"when": "every 366d", "start": "9998-12-31T12:00Z"},
-            },
+            "create_clock",
+            {"name": "archive", "when": "every 366d", "start": "9998-12-31T12:00Z"},
         )
         assert result.structured_content["upcoming"] == ["9998-12-31T12:00:00Z"]
         saved = await client.call_tool("get_feed", {"name": "archive"})
@@ -128,8 +124,8 @@ async def test_clock_delivery_uses_committed_log_without_emit(tmp_path, monkeypa
         start = await poll_events_mcp(client, FEED_EVENT, filters)
         for name in ("first", "second"):
             await client.call_tool(
-                "create_feed",
-                {"name": name, "type": "clock", "config": {"when": "in 1s"}},
+                "create_clock",
+                {"name": name, "when": "in 1s"},
             )
         stream = subscribe_events(
             client, FEED_EVENT, filters, delivery="push", cursor=start.cursor
@@ -188,12 +184,8 @@ async def test_authenticated_worker_composes_on_http_after_caller_disconnects(tm
                     await asyncio.sleep(0.01)
                 async with Client(endpoint, auth="creator-token") as caller:
                     await caller.call_tool(
-                        "create_feed",
-                        {
-                            "name": "review",
-                            "type": "clock",
-                            "config": {"when": "in 2s", "context": {"build": 61}},
-                        },
+                        "create_clock",
+                        {"name": "review", "when": "in 2s", "context": {"build": 61}},
                     )
                 assert not caller.is_connected()
                 assert not incoming.done()

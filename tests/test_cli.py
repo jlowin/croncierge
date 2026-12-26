@@ -129,12 +129,8 @@ async def test_http_worker_receives_the_callers_data_after_disconnect(
                 }
                 async with Client(endpoint, auth="operator") as caller:
                     receipt = await caller.call_tool(
-                        "create_feed",
-                        {
-                            "name": "release",
-                            "type": "clock",
-                            "config": {**data, "when": "in 2s"},
-                        },
+                        "create_clock",
+                        {"name": "release", **data, "when": "in 2s"},
                     )
                 assert not caller.is_connected()
                 assert not incoming.done()
@@ -187,7 +183,7 @@ async def test_listen_waits_for_authenticated_stream_then_prints_one_matching_ev
     endpoint = authenticated_endpoint
     async with asyncio.timeout(15), Client(endpoint, auth="operator") as caller:
         for name in ("reviews", "builds", "ignored"):
-            await caller.call_tool("create_feed", {"name": name})
+            await caller.call_tool("create_topic", {"name": name})
         listener = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",

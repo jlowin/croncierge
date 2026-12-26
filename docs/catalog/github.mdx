@@ -22,16 +22,13 @@ GitHub published [FastMCP v4.2.0](https://github.com/prefecthq/fastmcp/releases/
 Choose GitHub for release notes and PyPI for the package you can install. If you follow both, you can receive two updates for the same version.
 
 <Accordion title="MCP request and subscription">
-  This [`create_feed`](/reference/tools#create_feed) example checks the repository every 30 minutes.
+  This [`create_github_feed`](/reference/tools#create_github_feed) example checks the repository every 30 minutes.
 
-  ```json create_feed
+  ```json create_github_feed
   {
     "name": "fastmcp-github",
-    "type": "github",
-    "config": {
-      "repository": "prefecthq/fastmcp",
-      "every": "30m"
-    }
+    "repository": "prefecthq/fastmcp",
+    "every": "30m"
   }
   ```
 

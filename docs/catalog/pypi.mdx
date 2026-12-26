@@ -22,16 +22,13 @@ For example, [FastMCP 4.2.0](https://pypi.org/project/fastmcp/4.2.0/) appeared o
 You can combine a check interval with a filter. For example, “Have Croncierge check FastMCP on PyPI every ten minutes. Subscribe to major and minor releases only.”
 
 <Accordion title="MCP request and subscription">
-  This [`create_feed`](/reference/tools#create_feed) example checks FastMCP every ten minutes. Use the public PyPI package name in `package`.
+  This [`create_pypi_feed`](/reference/tools#create_pypi_feed) example checks FastMCP every ten minutes. Use the public PyPI package name in `package`.
 
-  ```json create_feed
+  ```json create_pypi_feed
   {
     "name": "fastmcp-releases",
-    "type": "pypi",
-    "config": {
-      "package": "fastmcp",
-      "every": "10m"
-    }
+    "package": "fastmcp",
+    "every": "10m"
   }
   ```
 

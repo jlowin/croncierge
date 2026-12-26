@@ -195,12 +195,12 @@ async def test_explicit_operator_binding_and_mcp_preview_update(tmp_path, api):
     kind = x_feed_type(bearer_token=TOKEN, allowed_accounts=["demo", "demo2"])
     server = Croncierge(path, feed_types=[kind], scheduler="dagster")
     async with Client(server) as host:
-        params = {"name": "updates", "type": "x", "config": {"username": "Demo"}}
-        preview = await host.call_tool("create_feed", {**params, "preview": True})
+        params = {"name": "updates", "username": "Demo"}
+        preview = await host.call_tool("create_x_feed", {**params, "preview": True})
         assert preview.data.config == {"username": "demo", "every": "15m"}
         assert not await server.list_feeds()
         assert TOKEN not in repr(preview)
-        await host.call_tool("create_feed", params)
+        await host.call_tool("create_x_feed", params)
         store = server._broker.store
         assert store.record(
             store.get("updates"),

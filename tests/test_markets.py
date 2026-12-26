@@ -228,12 +228,8 @@ async def test_mcp_daily_percent_across_restarts(tmp_path, monkeypatch):
     async with asyncio.timeout(5):
         async with connect() as caller:
             await caller.call_tool(
-                "create_feed",
-                {
-                    "name": "watch",
-                    "type": "stock",
-                    "config": {"symbol": "ABC", "percent": 2},
-                },
+                "create_stock_feed",
+                {"name": "watch", "symbol": "ABC", "percent": 2},
             )
             await wait_checked(caller)
             cursor = (await poll_events_mcp(caller, FEED_EVENT, filters)).cursor
@@ -265,12 +261,12 @@ async def test_price_is_opt_in_and_redacts_reader_failures(tmp_path):
     price = price_feed_type(reader)
     server = create_server(tmp_path / "market.db", feed_types=[price])
     async with Client(server) as client:
-        available = {x.type for x in (await client.call_tool("list_feed_types")).data}
-        assert "price" in available and "stock" not in available
+        available = {tool.name for tool in await client.list_tools()}
+        assert "create_price_feed" in available and "create_stock_feed" not in available
         settings = {"product": "sku-001", "above": 10}
         preview = await client.call_tool(
-            "create_feed",
-            {"name": "alert", "type": "price", "preview": True, "config": settings},
+            "create_price_feed",
+            {"name": "alert", "preview": True, **settings},
         )
         assert set(preview.structured_content["events"]) == {"price.above"}
     source = build(price, **settings)

@@ -24,17 +24,14 @@ If the model finds an active incident on the first check, you’ll get an alert 
   {"feeds": ["npm-publishing"]}
   ```
 
-  On a server that offers `ai`, call [`create_feed`](/reference/tools#create_feed) with a question the page can answer on its own.
+  Call [`create_ai_feed`](/reference/tools#more-feed-tools) with a question the page can answer on its own.
 
-  ```json create_feed
+  ```json create_ai_feed
   {
     "name": "npm-publishing",
-    "type": "ai",
-    "config": {
-      "url": "https://status.npmjs.org/",
-      "question": "Is there an active incident affecting package publishing?",
-      "every": "10m"
-    }
+    "url": "https://status.npmjs.org/",
+    "question": "Is there an active incident affecting package publishing?",
+    "every": "10m"
   }
   ```
 
@@ -62,16 +59,13 @@ You’ll get the first “yes” and a link to the cited page, even if the incid
   {"feeds": ["npm-provenance"]}
   ```
 
-  Your operator must have approved npm’s status page. [`list_feed_types`](/reference/tools#list_feed_types) shows the approved page IDs under `prompt`. Only the question and check interval go in `config`. The default interval is one hour.
+  Your operator must have approved npm’s status page. The [`create_prompt_feed`](/reference/tools#more-feed-tools) tool lists the approved page IDs. Pass a question and an optional check interval. The default interval is one hour.
 
-  ```json create_feed
+  ```json create_prompt_feed
   {
     "name": "npm-provenance",
-    "type": "prompt",
-    "config": {
-      "question": "Does npm report an active incident affecting package publishing with provenance?",
-      "every": "1h"
-    }
+    "question": "Does npm report an active incident affecting package publishing with provenance?",
+    "every": "1h"
   }
   ```
 

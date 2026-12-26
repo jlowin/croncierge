@@ -146,7 +146,7 @@ class IncidentsConfig(BaseModel):
     @classmethod
     def known_service(cls, value: str) -> str:
         if value not in STATUS_SERVICES:
-            raise ValueError("Choose a supported status service from list_feed_types.")
+            raise ValueError("Choose a service listed in the incident feed schema.")
         return value
 
     @property

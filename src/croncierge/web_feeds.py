@@ -79,7 +79,9 @@ class JSONConfig(_WebConfig):
 
 
 class ArticlesConfig(_WebConfig):
-    """Emit article.published for new RSS 2.0, Atom or flat sitemap entries."""
+    """Emit article.published for new RSS 2.0, Atom or flat sitemap entries.
+    The first check records a quiet baseline.
+    """
 
     url: str = Field(
         max_length=2048,
@@ -121,7 +123,9 @@ class _Articles(PublicFeed):
 
 
 class StatuspageConfig(_WebConfig):
-    """Read Statuspage incidents at the given HTTPS origin, e.g. https://status.example.com."""
+    """Watch Statuspage incidents on an approved HTTPS origin.
+    The first check records a quiet baseline.
+    """
 
     @field_validator("url")
     @classmethod

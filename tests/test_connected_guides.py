@@ -162,7 +162,8 @@ async def test_connected_guide_through_mcp(
 ):
     page = f"catalog/{guide}.mdx"
     examples = dict(arguments(page))
-    request = examples["create_feed"]
+    [tool] = [name for name in examples if name.startswith("create_")]
+    request = examples[tool]
     filters = examples[FEED_EVENT]
     script = tmp_path / filename
     script.write_text(dict(blocks(DOCS / page, "python"))[filename], encoding="utf-8")
@@ -192,10 +193,9 @@ async def test_connected_guide_through_mcp(
         asyncio.TaskGroup() as tasks,
     ):
         incoming, cursor = await next_push(client, FEED_EVENT, filters, stack, tasks)
-        receipt = (await client.call_tool("create_feed", request)).structured_content
-        assert {k: v for k, v in receipt["config"].items() if v is not None} == request[
-            "config"
-        ]
+        receipt = (await client.call_tool(tool, request)).structured_content
+        settings = {k: v for k, v in receipt["config"].items() if v is not None}
+        assert {"name": receipt["name"], **settings} == request
         assert event_type in receipt["events"]
         while True:
             detail = (

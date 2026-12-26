@@ -5,7 +5,7 @@ description: "How the managed preview handles account access, retries, and the m
 
 Croncierge.ai provides scheduled callbacks for separate accounts. If you have an invitation, connect your MCP host to `https://croncierge.ai/mcp` and choose **Sign in with Google** using the invited account. See the [hosted manual](https://croncierge.ai/manual) for setup. To try the scheduling tools locally without an account, use the [quickstart](/quickstart).
 
-An agent on one host can set an alarm for a worker on another. Sign both clients in with the same invited Google account. Each receiving host manages its own subscription. The hosted preview uses `create_schedule` and `schedule.fired`. The open-source server uses `create_feed` and `feed.event`.
+An agent on one host can set an alarm for a worker on another. Sign both clients in with the same invited Google account. Each receiving host manages its own subscription. The hosted preview uses `create_schedule` and `schedule.fired`. The open-source server uses `create_clock` and `feed.event`.
 
 The hosted preview currently supports scheduled callbacks. To publish messages or enable [built-in feeds](/catalog), use the standalone server.
 

@@ -34,7 +34,7 @@ Every callback comes from a **feed**, a named source of events.
 - A [release feed](https://github.com/jlowin/croncierge/blob/main/docs/catalog/pypi.mdx) checks PyPI for new versions of FastMCP. When one appears, the agent receives the version number and a link.
 - A [topic](https://github.com/jlowin/croncierge/blob/main/docs/subscriptions.mdx#receive-a-message) lets one agent ask another to run tests and receive the results later, even if the tests take hours.
 
-Agents call `create_feed` to set a clock, open a topic for messages, or start a [built-in integration](https://github.com/jlowin/croncierge/tree/main/feeds). An aggregate feed collects events from several sources. The [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) lets developers add their own sources.
+Agents call `create_clock` to set a timer or `create_topic` to receive messages. Each [built-in integration](https://github.com/jlowin/croncierge/tree/main/feeds) has its own MCP tool. Use `create_aggregate` to collect events from several feeds. The [Python API](https://github.com/jlowin/croncierge/blob/main/docs/feeds.mdx) lets developers add their own sources.
 
 Croncierge is an open-source event broker built with [FastMCP](https://gofastmcp.com/docs/servers/events). It delivers all these callbacks through `feed.event`, so a single subscription can follow several feeds. The `get_feed` tool returns the subscription arguments and payload schemas for a feed.
 

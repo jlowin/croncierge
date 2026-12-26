@@ -19,28 +19,23 @@ async def test_public_forms_and_preview_are_offline(tmp_path, monkeypatch):
     monkeypatch.setattr("croncierge.catalog._client", offline)
     server = Croncierge(tmp_path / "feeds.db")
     async with Client(server) as host:
-        forms = (await host.call_tool("list_feed_types", {})).data
-        schemas = {form.type: form.config_schema for form in forms}
-        assert "enum" not in schemas["catalog"]["properties"]["source"]
+        tools = {tool.name: tool.input_schema for tool in await host.list_tools()}
+        configs = {
+            form.type: form.config_schema for form in await server.list_feed_types()
+        }
+        assert "enum" not in configs["catalog"]["properties"]["source"]
         for family, field, value, default in [
             ("pypi", "package", "New_Package.Name", "5m"),
             ("github", "repository", "PrefectHQ/fastmcp", "20m"),
         ]:
-            form = schemas[family]
-            assert form["required"] == [field]
+            tool = f"create_{family}_feed"
+            form = tools[tool]
+            assert set(form["required"]) == {"name", field}
             assert form["properties"][field]["examples"]
             assert form["properties"]["every"]["default"] == default
-            [entry] = (
-                await host.call_tool("list_catalog", {"query": f"{family}/{value}"})
-            ).data
+            [entry] = await server.list_catalog(f"{family}/{value}")
             result = await host.call_tool(
-                "create_feed",
-                {
-                    "name": "preview",
-                    "type": family,
-                    "config": {field: value},
-                    "preview": True,
-                },
+                tool, {"name": "preview", field: value, "preview": True}
             )
             if family == "github":
                 assert result.data.config[field] == "prefecthq/fastmcp"
@@ -163,15 +158,17 @@ async def test_disabled_catalog_blocks_saved_and_new_sources(tmp_path):
     )
     server = Croncierge(path, catalog=False)
     async with Client(server) as host:
-        forms = (await host.call_tool("list_feed_types", {})).data
-        assert not {"catalog", "pypi", "github"}.intersection(
-            form.type for form in forms
-        )
+        tools = {tool.name for tool in await host.list_tools()}
+        assert {
+            "create_pypi_feed",
+            "create_github_feed",
+            "create_catalog_feed",
+        }.isdisjoint(tools)
         assert (await server.get_feed("project")).status == "unavailable"
-        with pytest.raises(ToolError, match="Unknown feed type"):
+        with pytest.raises(ToolError):
             await host.call_tool(
-                "create_feed",
-                {"name": "other", "type": "github", "config": {"repository": "a/b"}},
+                "create_github_feed",
+                {"name": "other", "repository": "a/b"},
             )
 
 

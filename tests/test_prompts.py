@@ -184,10 +184,11 @@ async def test_mcp_discovery_and_operator_policy(tmp_path, monkeypatch, local):
         feed_types=[prompt_feed_type(ai, pages={"separate": PAGES["news"]})],
     )
     async with Client(server) as caller:
-        types = (await caller.call_tool("list_feed_types")).data
-        prompt = next(item for item in types if item.type == "prompt")
+        tools = {tool.name: tool for tool in await caller.list_tools()}
+        prompt = tools["create_prompt_feed"]
         assert "status, news" in prompt.description
-        assert "status, news" in prompt.config_schema["description"]
+        assert "status, news" in prompt.input_schema["description"]
+        assert set(prompt.input_schema["required"]) == {"name", "question"}
         assert all(
             value not in str(prompt)
             for value in ("separate", "https://", "ignore-this", "local")
@@ -197,13 +198,8 @@ async def test_mcp_discovery_and_operator_policy(tmp_path, monkeypatch, local):
         )
         assert "separate" in second.description and "status, news" not in str(second)
         result = await caller.call_tool(
-            "create_feed",
-            {
-                "name": "check",
-                "type": "prompt",
-                "config": {"question": QUESTION},
-                "preview": True,
-            },
+            "create_prompt_feed",
+            {"name": "check", "preview": True, "question": QUESTION},
         )
         receipt = result.structured_content
         assert set(receipt["events"]) == {"prompt.matched", "prompt.cleared"}
@@ -221,8 +217,8 @@ async def test_ungrounded_answer_marks_feed_retrying(tmp_path, local, caplog):
     )
     async with asyncio.timeout(5), Client(server) as host:
         await host.call_tool(
-            "create_feed",
-            {"name": "watch", "type": "prompt", "config": {"question": QUESTION}},
+            "create_prompt_feed",
+            {"name": "watch", "question": QUESTION},
         )
         while True:
             result = await host.call_tool("get_feed", {"name": "watch"})

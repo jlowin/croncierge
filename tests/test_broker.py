@@ -32,8 +32,8 @@ async def call(client, tool, **arguments):
 
 async def test_published_envelope_matches_push_and_exact_case_poll(server, client):
     async with Client(server) as publisher, asyncio.timeout(10):
-        await call(publisher, "create_feed", name="releases")
-        await call(publisher, "create_feed", name="Releases")
+        await call(publisher, "create_topic", name="releases")
+        await call(publisher, "create_topic", name="Releases")
         filters = {"feeds": ["releases"], "types": [MESSAGE_EVENT]}
         other_filter = {"feeds": ["Releases"]}
         other_cursor = (await poll_events_mcp(client, FEED_EVENT, other_filter)).cursor
@@ -93,7 +93,7 @@ async def test_published_envelope_matches_push_and_exact_case_poll(server, clien
     ],
 )
 async def test_publish_rejects_invalid_arguments_without_emitting(client, changes):
-    await call(client, "create_feed", name="releases")
+    await call(client, "create_topic", name="releases")
     filters = {"all": True}
     cursor = (await poll_events_mcp(client, FEED_EVENT, filters)).cursor
     with pytest.raises(ToolError):
@@ -107,17 +107,14 @@ async def test_publish_rejects_invalid_arguments_without_emitting(client, change
 
 @pytest.mark.parametrize("destination", ["alarm", "combined", "paused"])
 async def test_only_active_topics_accept_publication(client, destination):
-    await call(client, "create_feed", name="paused")
+    await call(client, "create_topic", name="paused")
     await call(client, "update_feed", name="paused", paused=True)
-    await call(
-        client, "create_feed", name="alarm", type="clock", config={"when": "in 1h"}
-    )
+    await call(client, "create_clock", name="alarm", when="in 1h")
     await call(
         client,
-        "create_feed",
+        "create_aggregate",
         name="combined",
-        type="aggregate",
-        config={"sources": ["paused"]},
+        sources=["paused"],
     )
     with pytest.raises(ToolError):
         await call(client, "publish", feed=destination, message="Ready")
@@ -126,8 +123,8 @@ async def test_only_active_topics_accept_publication(client, destination):
 
 async def test_history_pages_independent_repeats_with_bounded_unicode_payload(client):
     topic = "r" * 96
-    await call(client, "create_feed", name=topic)
-    await call(client, "create_feed", name="other")
+    await call(client, "create_topic", name=topic)
+    await call(client, "create_topic", name="other")
     context = {"text": "é" * 8186}
     assert len(json.dumps(context, ensure_ascii=False).encode()) == 16384
     args = {"feed": topic, "message": "é" * 4096, "context": context}
@@ -145,15 +142,14 @@ async def test_history_pages_independent_repeats_with_bounded_unicode_payload(cl
 
 
 async def test_aggregate_inbox_keeps_forwarded_event_after_source_deletion(client):
-    await call(client, "create_feed", name="source")
+    await call(client, "create_topic", name="source")
     await call(client, "publish", feed="source", message="Before aggregation")
     inbox = await call(
         client,
-        "create_feed",
+        "create_aggregate",
         name="inbox",
-        type="aggregate",
         inbox=True,
-        config={"sources": ["source"]},
+        sources=["source"],
     )
     assert inbox["inbox"] is True
     assert inbox["publishable"] is False
@@ -180,7 +176,7 @@ async def test_aggregate_inbox_keeps_forwarded_event_after_source_deletion(clien
 
 
 async def test_delete_event_rejects_regular_feed(client):
-    await call(client, "create_feed", name="regular")
+    await call(client, "create_topic", name="regular")
     event = await call(client, "publish", feed="regular", message="Keep this")
     with pytest.raises(ToolError):
         await call(client, "delete_event", feed="regular", event_id=event["event_id"])
@@ -191,18 +187,13 @@ async def test_rejects_aggregate_dependencies_that_are_missing_or_cyclic(client)
     with pytest.raises(ToolError):
         await call(
             client,
-            "create_feed",
+            "create_aggregate",
             name="a",
-            type="aggregate",
-            config={"sources": ["missing"]},
+            sources=["missing"],
         )
-    await call(client, "create_feed", name="a")
-    await call(
-        client, "create_feed", name="b", type="aggregate", config={"sources": ["a"]}
-    )
-    await call(
-        client, "create_feed", name="c", type="aggregate", config={"sources": ["b"]}
-    )
+    await call(client, "create_topic", name="a")
+    await call(client, "create_aggregate", name="b", sources=["a"])
+    await call(client, "create_aggregate", name="c", sources=["b"])
     with pytest.raises(ToolError):
         await call(client, "update_feed", name="b", config={"sources": ["c"]})
     assert (await call(client, "get_feed", name="b"))["config"] == {"sources": ["a"]}

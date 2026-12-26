@@ -110,6 +110,6 @@ The viewer removes its own demo clocks on a normal shutdown. If the viewer is ki
 ## Follow the event in the source
 
 1. [The worker](https://github.com/jlowin/croncierge/blob/main/examples/worker.py) subscribes by feed name using FastMCP’s client API and waits on the open stream.
-2. [The caller](https://github.com/jlowin/croncierge/blob/main/examples/caller.py) sends the `create_feed` MCP tool call and exits after getting a receipt.
+2. [The caller](https://github.com/jlowin/croncierge/blob/main/examples/caller.py) sends the `create_clock` MCP tool call and exits after getting a receipt.
 3. [The server](https://github.com/jlowin/croncierge/blob/main/src/croncierge/server.py) registers `feed.event` through [FastMCP](https://gofastmcp.com/docs/servers/events). At the deadline, [the timer](https://github.com/jlowin/croncierge/blob/main/src/croncierge/sqlite.py) saves the firing and advances the clock together. [The broker](https://github.com/jlowin/croncierge/blob/main/src/croncierge/broker.py) wakes the stream and FastMCP delivers the event.
 4. The worker checks the event against the receipt and calls `record_callback` on [the inbox server](https://github.com/jlowin/croncierge/blob/main/examples/inbox.py). Only the worker needs access to the inbox.

@@ -41,7 +41,7 @@ async def schedule(url: str, request: dict, report: Callable) -> Clock:
         stdout=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
-    report("caller", pid=child.pid, tool="create_feed", request=request)
+    report("caller", pid=child.pid, tool="create_clock", request=request)
     try:
         output, _ = await child.communicate(json.dumps(request).encode())
     finally:
@@ -105,7 +105,7 @@ class Worker:
             config["until"] = (
                 datetime.now(UTC) + timedelta(seconds=duration)
             ).isoformat()
-        request = {"name": name, "type": "clock", "config": config}
+        request = {"name": name, **config}
         item = await schedule(self.url, request, self.report)
         if item.name != name or item.config != ClockConfig.model_validate(config):
             raise RuntimeError("The scheduler returned an unexpected receipt.")

@@ -22,16 +22,13 @@ Choose a minimum from 0 to 10 in steps of 0.1. A quake with no magnitude yet, or
 The USGS feed covers the past day, so a long outage can cause missed reports. Use official emergency alerts for safety decisions.
 
 <Accordion title="MCP request and subscription">
-  In [`create_feed`](/reference/tools#create_feed), supply `min_magnitude` as a number. It defaults to 4.5.
+  In [`create_earthquake_feed`](/reference/tools#create_earthquake_feed), supply `min_magnitude` as a number. It defaults to 4.5.
 
-  ```json create_feed
+  ```json create_earthquake_feed
   {
     "name": "quakes",
-    "type": "earthquake",
-    "config": {
-      "min_magnitude": 4.5,
-      "every": "2m"
-    }
+    "min_magnitude": 4.5,
+    "every": "2m"
   }
   ```
 

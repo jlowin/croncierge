@@ -80,33 +80,32 @@ async def test_mcp_discovery_preview_and_policy(tmp_path, monkeypatch):
         tmp_path / "web.db", feed_types=web_feed_types(origins=[ORIGIN])
     )
     async with Client(server) as client:
-        types = {
-            item.type: item.config_schema
-            for item in (await client.call_tool("list_feed_types")).data
-        }
-        assert {"json", "uptime", "statuspage", "articles"} <= types.keys()
-        assert "ai" not in types
-        assert types["articles"]["required"] == ["url"]
-        assert types["articles"]["properties"]["path_prefix"]["default"] == "/"
+        tools = {tool.name: tool.input_schema for tool in await client.list_tools()}
+        assert {
+            "create_json_feed",
+            "create_uptime_feed",
+            "create_statuspage_feed",
+            "create_articles_feed",
+        } <= tools.keys()
+        assert "create_ai_feed" not in tools
+        assert set(tools["create_articles_feed"]["required"]) == {"name", "url"}
+        assert (
+            tools["create_articles_feed"]["properties"]["path_prefix"]["default"] == "/"
+        )
         preview = await client.call_tool(
-            "create_feed",
-            {
-                "name": "articles",
-                "type": "articles",
-                "config": {"url": URL},
-                "preview": True,
-            },
+            "create_articles_feed",
+            {"name": "articles", "preview": True, "url": URL},
         )
         assert set(preview.data.events) == {"article.published"}
-        assert types["uptime"]["properties"]["every"]["default"] == "5m"
-        args = {"type": "uptime", "name": "availability", "preview": True}
+        assert tools["create_uptime_feed"]["properties"]["every"]["default"] == "5m"
+        args = {"name": "availability", "preview": True}
         result = await client.call_tool(
-            "create_feed", {**args, "config": {"url": URL, "every": "1h"}}
+            "create_uptime_feed", {**args, "url": URL, "every": "1h"}
         )
         assert set(result.structured_content["events"]) == {"uptime.up", "uptime.down"}
         with pytest.raises(ToolError, match="approved"):
             await client.call_tool(
-                "create_feed", {**args, "config": {"url": "https://other.example.com"}}
+                "create_uptime_feed", {**args, "url": "https://other.example.com"}
             )
 
 
@@ -366,9 +365,7 @@ async def test_sqlite_restart_and_cadence_edit(tmp_path, upstream):
         asyncio.timeout(5),
         Client(server, extensions=[EventsClientExtension()]) as client,
     ):
-        await client.call_tool(
-            "create_feed", {"name": "health", "type": "uptime", "config": {"url": URL}}
-        )
+        await client.call_tool("create_uptime_feed", {"name": "health", "url": URL})
         while True:
             details = (
                 await client.call_tool("get_feed", {"name": "health"})

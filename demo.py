@@ -276,10 +276,7 @@ async def viewer(desk):
     desk.watches = Watches(
         desk.worker, external=bool(desk.args.url), notify=desk.notify
     )
-    if (
-        not desk.args.no_catalog
-        and "list_feed_types" in desk.ready["scheduler"]["tools"]
-    ):
+    if not desk.args.no_catalog:
         await desk.watches.discover()
     docs = EXAMPLES.parent / "docs"
     assets = {

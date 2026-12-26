@@ -19,25 +19,24 @@ async def test_public_forms_are_offline_and_operator_controlled(tmp_path, monkey
     monkeypatch.setattr(catalog, "_client", offline)
     server = Croncierge(tmp_path / "forms.db")
     async with Client(server) as client:
-        forms = {
-            item.type: item.config_schema
-            for item in (await client.call_tool("list_feed_types", {})).data
-        }
-        services = forms["incidents"]["properties"]["service"]["enum"]
+        tools = {tool.name: tool.input_schema for tool in await client.list_tools()}
+        services = tools["create_incident_feed"]["properties"]["service"]["enum"]
         assert {"status/" + service for service in services} == {
             item.id for item in available_feeds() if item.id.startswith("status/")
         }
-        magnitude = forms["earthquake"]["properties"]["min_magnitude"]
+        magnitude = tools["create_earthquake_feed"]["properties"]["min_magnitude"]
         assert (
             magnitude["minimum"],
             magnitude["maximum"],
             magnitude["multipleOf"],
             magnitude["default"],
         ) == (0, 10, 0.1, 4.5)
-        for kind, config in [("incidents", {"service": "github"}), ("earthquake", {})]:
+        for tool, config in [
+            ("create_incident_feed", {"service": "github"}),
+            ("create_earthquake_feed", {}),
+        ]:
             result = await client.call_tool(
-                "create_feed",
-                {"name": "example", "type": kind, "config": config, "preview": True},
+                tool, {"name": "example", **config, "preview": True}
             )
             assert result.data.config["every"] == "2m"
         assert not await server.list_feeds()
@@ -169,7 +168,7 @@ async def test_status_service_is_fixed_and_scoped(tmp_path, monkeypatch):
         lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(send)),
     )
     server = Croncierge(tmp_path / "status.db")
-    with pytest.raises(ValueError, match="supported status service"):
+    with pytest.raises(ValueError, match="incident feed schema"):
         await server.create_feed(
             "watch", type="incidents", config={"service": "https://example.org"}
         )

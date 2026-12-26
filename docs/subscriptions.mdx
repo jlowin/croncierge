@@ -25,7 +25,7 @@ Find feeds with [`list_feeds`](/reference/tools#list_feeds). [`get_feed`](/refer
 
 ## Catch the first alert
 
-A short timer can fire while a client connects. A [rain forecast](/catalog/rain) can already meet your threshold on the first check. To catch either one, subscribe to the feed name **before** calling [`create_feed`](/reference/tools#create_feed). Wait until the host confirms the subscription is active.
+A short timer can fire while a client connects. A [rain forecast](/catalog/rain) can already meet your threshold on the first check. To catch either one, subscribe to the feed name **before** [creating the feed](/reference/tools#creating-feeds). Wait until the host confirms the subscription is active.
 
 If your host needs the feed to exist first, create it, wait for the subscription to open, then read [`list_events`](/reference/tools#list_events) while you keep listening. For example, use `{"feed":"seattle-rain"}` to pick up any forecast recorded before you connected.
 
@@ -83,7 +83,7 @@ The host controls which tools an agent can call and supplies its own credentials
       asyncio.run(listen())
   ```
 
-  Run `uv run --no-project --with croncierge python worker.py`. Iterating over the stream opens the subscription. Use a second client to create the [example clock](/reference/tools#create_feed).
+  Run `uv run --no-project --with croncierge python worker.py`. Iterating over the stream opens the subscription. Use a second client to create the [example clock](/reference/tools#create_clock).
 </Accordion>
 
 ## Receive a message
@@ -96,7 +96,7 @@ Requests can finish out of order. To match each result to its request, include t
 
 This example uses separate topics for test requests and results so each client can subscribe only to incoming messages.
 
-- Create `test-requests` with [`create_feed`](/reference/tools#create_feed). The worker subscribes to `feed.event` with `{"feeds":["test-requests"]}`.
+- Create `test-requests` with [`create_topic`](/reference/tools#create_topic). The worker subscribes to `feed.event` with `{"feeds":["test-requests"]}`.
 - Create `test-results` with `inbox: true`. The caller subscribes to `feed.event` with `{"feeds":["test-results"]}`. A caller that disconnects can retrieve the report later with [`list_events`](/reference/tools#list_events).
 
 Once both subscriptions are active, publish the request.
@@ -130,7 +130,7 @@ uv run --locked pytest -q tests/test_docs.py::test_subscriptions_guide_request_a
 A CI job can publish results directly to the same feed. To try the receiving end on a [fresh server](/hosting#start-a-server), create the inbox and leave a listener running.
 
 ```bash
-uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_feed name=test-results inbox=true
+uv run --no-project --with croncierge fastmcp call http://127.0.0.1:8765/mcp create_topic name=test-results inbox=true
 uvx croncierge listen test-results --once
 ```
 

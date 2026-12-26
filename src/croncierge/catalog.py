@@ -193,7 +193,7 @@ def resolve_source(name: str) -> Source:
             ("earthquake",),
         )
     raise ValueError(
-        "Unknown feed. Use pypi/<package>, npm/<package>, github/<owner>/<repo> or a source from list_catalog."
+        "Unknown feed. Use pypi/<package>, npm/<package>, github/<owner>/<repo> or an ID from 'croncierge feeds'."
     )
 
 
@@ -225,11 +225,11 @@ def get_feed(name: str, *, every: str | None = None) -> Feed:
     source = resolve_source(name)
     if source.id.startswith("npm/@"):
         raise ValueError(
-            "Use create_feed with type='npm' and a local name for a scoped npm package."
+            "Use create_npm_feed with a local name for a scoped npm package."
         )
     if len(source.id) > 96:
         raise ValueError(
-            "Use create_feed with a shorter local name for source IDs over 96 characters."
+            "Use the corresponding MCP creation tool with a shorter local name for source IDs over 96 characters."
         )
     seconds = (
         interval_seconds(_EVERY.validate_python(every)) if every is not None else None

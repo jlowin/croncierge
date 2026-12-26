@@ -22,16 +22,13 @@ The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) lists
 You can also limit your Croncierge subscription to major releases.
 
 <Accordion title="MCP request and subscription">
-  Use [`create_feed`](/reference/tools#create_feed) with the full scoped package name. The local feed name must omit the `@` sign.
+  Use [`create_npm_feed`](/reference/tools#create_npm_feed) with the full scoped package name. The local feed name must omit the `@` sign.
 
-  ```json create_feed
+  ```json create_npm_feed
   {
     "name": "mcp-sdk",
-    "type": "npm",
-    "config": {
-      "package": "@modelcontextprotocol/sdk",
-      "every": "10m"
-    }
+    "package": "@modelcontextprotocol/sdk",
+    "every": "10m"
   }
   ```
 

@@ -65,7 +65,7 @@ function detail(row) {
     case "listening":
       return "feed.event · push";
     case "exit":
-      return "create_feed · result";
+      return "create_clock · result";
     case "observed":
     case "received":
       return row.event.name;

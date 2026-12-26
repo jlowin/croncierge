@@ -8,36 +8,30 @@ A **clock** is a feed that sends a callback at a time you choose, once or on a r
 
 For recurring callbacks, choose an interval for **elapsed time** and cron for **local time**. An interval of 24 hours keeps callbacks evenly spaced. A daily cron schedule for 09:00 keeps them at nine in the chosen time zone, even when daylight saving time begins or ends.
 
-Create a clock with [`create_feed`](/reference/tools#create_feed). Set `preview` to `true` to see up to three deadlines without saving anything. For a short delay, [subscribe](/subscriptions) to the feed name first.
+Create a clock with [`create_clock`](/reference/tools#create_clock). Set `preview` to `true` to see up to three deadlines without saving anything. For a short delay, [subscribe](/subscriptions) to the feed name first.
 
 ## One-time alarms
 
 Use a delay when the starting point is the call itself. The server measures the delay from its own clock. To review a build one minute from now, use `in 1m`.
 
-```json create_feed
+```json create_clock
 {
   "name": "review",
-  "type": "clock",
-  "config": {
-    "when": "in 1m",
-    "note": "Review the FastMCP build",
-    "context": {
-      "package": "fastmcp"
-    }
+  "when": "in 1m",
+  "note": "Review the FastMCP build",
+  "context": {
+    "package": "fastmcp"
   }
 }
 ```
 
 For a specific appointment, give an ISO date and time. Include an offset, such as `2028-06-12T09:00:00-04:00`, or name the [IANA time zone](https://www.iana.org/time-zones) that defines the local time.
 
-```json create_feed
+```json create_clock
 {
   "name": "release-window",
-  "type": "clock",
-  "config": {
-    "when": "2028-06-12T09:00",
-    "timezone": "America/New_York"
-  }
+  "when": "2028-06-12T09:00",
+  "timezone": "America/New_York"
 }
 ```
 
@@ -49,18 +43,15 @@ For a check every five minutes for the next hour, pass `when="every 5m"` and `un
 
 An interval follows a steady cadence. Without `start`, `every 10m` first fires ten minutes from creation. With a future `start`, the first callback is **at** that instant. A past start anchors the cadence to the first aligned time still in the future.
 
-To check a build at 09:00, 09:10, and 09:20, use an inclusive end time. Once the final callback fires, the feed is marked `completed`. A clock created with `create_feed` disappears when its last retained event expires. An inbox stays until you delete it.
+To check a build at 09:00, 09:10, and 09:20, use an inclusive end time. Once the final callback fires, the feed is marked `completed`. A clock created with `create_clock` disappears when its last retained event expires. An inbox stays until you delete it.
 
-```json create_feed
+```json create_clock
 {
   "name": "build-check",
-  "type": "clock",
-  "config": {
-    "when": "every 10m",
-    "start": "2028-06-12T09:00",
-    "until": "2028-06-12T09:20",
-    "timezone": "America/New_York"
-  },
+  "when": "every 10m",
+  "start": "2028-06-12T09:00",
+  "until": "2028-06-12T09:20",
+  "timezone": "America/New_York",
   "preview": true
 }
 ```
@@ -71,14 +62,11 @@ Both `in` and `every` accept a positive whole number with one unit. Use `s` for 
 
 Use five-field cron for a routine that follows a local calendar. Supply the minute, hour, day of month, month, and day of week in that order. Cron requires a named `timezone`. Both `start` and `until` are optional inclusive limits on matching times.
 
-```json create_feed
+```json create_clock
 {
   "name": "weekday-report",
-  "type": "clock",
-  "config": {
-    "when": "0 9 * * 1-5",
-    "timezone": "America/New_York"
-  },
+  "when": "0 9 * * 1-5",
+  "timezone": "America/New_York",
   "preview": true
 }
 ```

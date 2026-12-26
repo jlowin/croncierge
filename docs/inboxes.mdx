@@ -14,10 +14,10 @@ The default retention period is 24 hours. Setting `inbox: true` at creation keep
 
 ## Publishing a message
 
-The following [`create_feed`](/reference/tools#create_feed) call creates a shared inbox for code review requests. Omitting the feed type selects a topic, which accepts messages from any client connected to [the same server](/hosting).
+Call [`create_topic`](/reference/tools#create_topic) with `inbox: true` to keep code review requests until someone deletes them. Any client connected to [the same server](/hosting) can send a message to the topic.
 
-```json create_feed
-{"name":"reviews","inbox":true}
+```json create_topic
+{"name": "reviews", "inbox": true}
 ```
 
 The sender calls [`publish`](/reference/tools#publish) with a message and optional structured context.
@@ -46,21 +46,20 @@ All clients see the same inbox, so several reviewers can read a request independ
 
 ## Collect several feeds in one inbox
 
-An aggregate feed keeps its own copies of events from other feeds. The two calls below create a weekday clock and an inbox that collects both clock firings and review requests.
+An aggregate feed keeps its own copies of events from other feeds. Use [`create_clock`](/reference/tools#create_clock) to set a weekday reminder, then [`create_aggregate`](/reference/tools#create_aggregate) to collect reminders and review requests in one inbox.
 
-```json create_feed
+```json create_clock
 {
   "name": "review-window",
-  "type": "clock",
-  "config": {"when": "0 9 * * 1-5", "timezone": "America/New_York"}
+  "when": "0 9 * * 1-5",
+  "timezone": "America/New_York"
 }
 ```
 
-```json create_feed
+```json create_aggregate
 {
   "name": "morning",
-  "type": "aggregate",
-  "config": {"sources": ["reviews", "review-window"]},
+  "sources": ["reviews", "review-window"],
   "inbox": true
 }
 ```

@@ -65,12 +65,8 @@ async def test_first_json_match_push_history_and_rearm(tmp_path, monkeypatch):
         ):
             pending, _ = await next_push(early, FEED_EVENT, FILTER, stack, tasks)
             await early.call_tool(
-                "create_feed",
-                {
-                    "name": "ready",
-                    "type": "json",
-                    "config": {"url": URL, "path": "/ready", "equals": True},
-                },
+                "create_json_feed",
+                {"name": "ready", "url": URL, "path": "/ready", "equals": True},
             )
             first = await pending
             assert first.data == {

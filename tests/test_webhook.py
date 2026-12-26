@@ -90,8 +90,8 @@ async def test_signed_lease_survives_renewal_restart_and_retry(tmp_path, overdue
                 )
             async with Client(url + "/mcp", auth=token) as caller:
                 await caller.call_tool(
-                    "create_feed",
-                    {"name": "test", "type": "clock", "config": {"when": "in 3s"}},
+                    "create_clock",
+                    {"name": "test", "when": "in 3s"},
                 )
         for path in (tmp_path / "leases").rglob("*"):
             if path.is_file():

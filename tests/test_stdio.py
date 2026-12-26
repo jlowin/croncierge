@@ -23,8 +23,8 @@ async def test_stdio_new_alarm_preempts_long_wait(tmp_path, monkeypatch):
         Client(transport, extensions=[EventsClientExtension()]) as client,
     ):
         await client.call_tool(
-            "create_feed",
-            {"name": "later", "type": "clock", "config": {"when": "in 12h"}},
+            "create_clock",
+            {"name": "later", "when": "in 12h"},
         )
         stream = subscribe_events(
             client, FEED_EVENT, {"types": ["clock.fired"]}, delivery="push"
@@ -39,8 +39,8 @@ async def test_stdio_new_alarm_preempts_long_wait(tmp_path, monkeypatch):
                 assert not received.done()
                 await asyncio.sleep(0.01)
             await client.call_tool(
-                "create_feed",
-                {"name": "sooner", "type": "clock", "config": {"when": "in 1s"}},
+                "create_clock",
+                {"name": "sooner", "when": "in 1s"},
             )
             event = await received
             assert event.data["feed"] == "sooner"
@@ -59,8 +59,8 @@ async def test_a_second_stdio_process_cannot_compete_for_the_same_agenda(
 
     async with asyncio.timeout(45), host() as first:
         original = await first.call_tool(
-            "create_feed",
-            {"name": "alarm", "type": "clock", "config": {"when": "in 2h"}},
+            "create_clock",
+            {"name": "alarm", "when": "in 2h"},
         )
         second = await asyncio.create_subprocess_exec(
             sys.executable,

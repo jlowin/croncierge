@@ -32,19 +32,16 @@ You can also choose **today** to check from the current hour through the end of 
   {"feeds": ["seattle-rain"]}
   ```
 
-  Once the subscription is active, call [`create_feed`](/reference/tools#create_feed) with numeric coordinates. The feed accepts `today` or `tomorrow` for `day`.
+  Once the subscription is active, call [`create_weather_feed`](/reference/tools#create_weather_feed) with numeric coordinates. The feed accepts `today` or `tomorrow` for `day`.
 
-  ```json create_feed
+  ```json create_weather_feed
   {
     "name": "seattle-rain",
-    "type": "rain",
-    "config": {
-      "latitude": 47.61,
-      "longitude": -122.33,
-      "day": "tomorrow",
-      "threshold": 50,
-      "every": "1h"
-    }
+    "latitude": 47.61,
+    "longitude": -122.33,
+    "day": "tomorrow",
+    "threshold": 50,
+    "every": "1h"
   }
   ```
 

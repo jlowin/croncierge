@@ -416,8 +416,8 @@ async def test_catalog_check_reports_retry_and_recovers_without_emitting_baselin
     server = Croncierge(tmp_path / "catalog.db")
     async with asyncio.timeout(5), Client(server) as host:
         await host.call_tool(
-            "create_feed",
-            {"name": "uv", "type": "catalog", "config": {"source": source_id}},
+            "create_github_feed",
+            {"name": "uv", "repository": "astral-sh/uv"},
         )
         await retry_started.wait()
         retrying = (await host.call_tool("get_feed", {"name": "uv"})).structured_content

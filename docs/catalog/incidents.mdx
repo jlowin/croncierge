@@ -30,16 +30,13 @@ GitHub marked [Incident with Webhooks](https://www.githubstatus.com/incidents/3f
 One incident can have several updates. If you’re waiting for recovery, ask “Use Croncierge’s GitHub incident feed to tell me only when an incident is resolved.”
 
 <Accordion title="MCP request and subscription">
-  For [`create_feed`](/reference/tools#create_feed), use the part of the source ID after `status/`. For example, `status/github` gives you the service name `github`.
+  For [`create_incident_feed`](/reference/tools#create_incident_feed), choose a `service` from the [supported services](#services).
 
-  ```json create_feed
+  ```json create_incident_feed
   {
     "name": "github-status",
-    "type": "incidents",
-    "config": {
-      "service": "github",
-      "every": "2m"
-    }
+    "service": "github",
+    "every": "2m"
   }
   ```
 

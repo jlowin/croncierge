@@ -63,13 +63,10 @@ Croncierge records a callback when it fires, even if the recipient is offline. A
   uv run --no-project \
     --with croncierge fastmcp call \
     http://127.0.0.1:8765/mcp \
-    create_feed --input-json '{
+    create_clock --input-json '{
       "name": "first-call",
-      "type": "clock",
-      "config": {
-        "when": "in 8s",
-        "note": "Review the FastMCP build"
-      }
+      "when": "in 8s",
+      "note": "Review the FastMCP build"
     }' --json
   ```
 

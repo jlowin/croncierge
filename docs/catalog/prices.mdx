@@ -22,18 +22,15 @@ A price can change and return to its original value between checks. Croncierge c
 
   The [local test](#connect-a-price-source) below defines `item-1`. For a real alert, use the product ID from your catalog.
 
-  Use [`create_feed`](/reference/tools#create_feed) with one of `below` or `above`, a positive amount, and a three-letter currency code. The default currency is USD.
+  Use [`create_price_feed`](/reference/tools#more-feed-tools) with one of `below` or `above`, a positive amount, and a three-letter currency code. The default currency is USD.
 
-  ```json create_feed
+  ```json create_price_feed
   {
     "name": "item-price",
-    "type": "price",
-    "config": {
-      "product": "item-1",
-      "currency": "USD",
-      "below": 50,
-      "every": "5m"
-    }
+    "product": "item-1",
+    "currency": "USD",
+    "below": 50,
+    "every": "5m"
   }
   ```
 

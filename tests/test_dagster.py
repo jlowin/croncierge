@@ -65,13 +65,8 @@ async def test_dynamic_source_in_sensor_push_and_restart(tmp_path):
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         assert "tick_feeds" not in {tool.name for tool in await client.list_tools()}
         await client.call_tool(
-            "create_feed",
-            {
-                "name": "articles",
-                "type": "posts",
-                "config": {"text": "example"},
-                "inbox": True,
-            },
+            "create_posts_feed",
+            {"name": "articles", "inbox": True, "text": "example"},
         )
         await wait_due(store, "articles")
         assert calls == []

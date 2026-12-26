@@ -22,17 +22,14 @@ A first response of 200 stays quiet. If the first response is 503, you’ll hear
   {"feeds": ["github-endpoint"]}
   ```
 
-  Once the subscription is active, call [`create_feed`](/reference/tools#create_feed).
+  Once the subscription is active, call [`create_uptime_feed`](/reference/tools#more-feed-tools).
 
-  ```json create_feed
+  ```json create_uptime_feed
   {
     "name": "github-endpoint",
-    "type": "uptime",
-    "config": {
-      "url": "https://www.githubstatus.com/api/v2/status.json",
-      "expect": 200,
-      "every": "2m"
-    }
+    "url": "https://www.githubstatus.com/api/v2/status.json",
+    "expect": 200,
+    "every": "2m"
   }
   ```
 
@@ -56,17 +53,14 @@ GitHub uses `"none"` for normal service. If that’s the first reading, you’ll
   {"feeds": ["github-health"]}
   ```
 
-  Compare the `indicator` field inside the `status` object to the string `"none"`.
+  Call [`create_json_feed`](/reference/tools#more-feed-tools) to compare the `indicator` field inside `status` to the string `"none"`.
 
-  ```json create_feed
+  ```json create_json_feed
   {
     "name": "github-health",
-    "type": "json",
-    "config": {
-      "url": "https://www.githubstatus.com/api/v2/status.json",
-      "path": "/status/indicator",
-      "equals": "none"
-    }
+    "url": "https://www.githubstatus.com/api/v2/status.json",
+    "path": "/status/indicator",
+    "equals": "none"
   }
   ```
 
@@ -84,16 +78,13 @@ Use Croncierge’s Statuspage feed to check `https://status.twilio.com` every te
 Use this for a Statuspage site outside the [built-in list](/catalog/incidents#services). Croncierge skips existing updates on the first check. If Twilio is already investigating a problem, you can still hear when it’s resolved.
 
 <Accordion title="MCP request and subscription">
-  Use the site address without a trailing slash. Croncierge reads `/api/v2/incidents.json`.
+  Pass the site address without a trailing slash to [`create_statuspage_feed`](/reference/tools#more-feed-tools). Croncierge reads `/api/v2/incidents.json`.
 
-  ```json create_feed
+  ```json create_statuspage_feed
   {
     "name": "twilio-incidents",
-    "type": "statuspage",
-    "config": {
-      "url": "https://status.twilio.com",
-      "every": "10m"
-    }
+    "url": "https://status.twilio.com",
+    "every": "10m"
   }
   ```
 
@@ -127,7 +118,7 @@ Each flag allows clients to request checks on **any path** at that exact origin.
 
 This also enables [article feeds](/catalog/articles) on those sites. To ask a question about page text, see [AI page monitoring](/catalog/decisions).
 
-Use [`list_feed_types`](/reference/tools#list_feed_types) to see the available types. Checks default to every five minutes. Changing only [`every`](/catalog#change-the-interval) preserves the previous result.
+The client’s [MCP tool list](/reference/tools#more-feed-tools) shows the checks available on this server. Checks default to every five minutes. Changing only [`every`](/catalog#change-the-interval) preserves the previous result.
 
 ## Check approved websites with Dagster
 

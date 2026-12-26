@@ -201,8 +201,8 @@ async def test_mcp_feed_projects_upstream_push_to_two_local_clients(tmp_path):
                 first, FEED_EVENT, {"types": ["clock.fired"]}, stack, tasks
             )
             await second.call_tool(
-                "create_feed",
-                {"name": "review-clock", "type": "clock", "config": {"when": "in 1s"}},
+                "create_clock",
+                {"name": "review-clock", "when": "in 1s"},
             )
             assert (await alarm).data["feed"] == "review-clock"
 

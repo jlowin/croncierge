@@ -77,12 +77,13 @@ async def test_tool_reference_examples_work_through_mcp(tmp_path):
     tools = dict(arguments("reference/tools.mdx"))
     async with Client(create_server(tmp_path / "demo.db")) as client:
         assert set(tools) == {tool.name for tool in await client.list_tools()}
-        catalog = await client.call_tool("list_catalog", tools["list_catalog"])
-        [source] = catalog.structured_content["result"]
-        assert source["source"] == "fastmcp" and source["feed"] is None
-        types = await client.call_tool("list_feed_types", tools["list_feed_types"])
-        assert "clock" in {item["type"] for item in types.structured_content["result"]}
-        created = await client.call_tool("create_feed", tools["create_feed"])
+        for name, args in tools.items():
+            if name.startswith("create_") and name.endswith("_feed"):
+                assert args["preview"] is True
+                preview = await client.call_tool(name, args)
+                assert preview.structured_content["preview"]
+        assert not (await client.call_tool("list_feeds", {})).data
+        created = await client.call_tool("create_clock", tools["create_clock"])
         assert created.structured_content["name"] == "review"
         assert len(created.structured_content["upcoming"]) == 1
         listing = await client.call_tool("list_feeds", tools["list_feeds"])
@@ -93,6 +94,14 @@ async def test_tool_reference_examples_work_through_mcp(tmp_path):
         assert "clock.fired" in details.structured_content["events"]
         changed = await client.call_tool("update_feed", tools["update_feed"])
         assert changed.structured_content["status"] == "paused"
+        await client.call_tool("create_topic", tools["create_topic"])
+        collected = await client.call_tool(
+            "create_aggregate", tools["create_aggregate"]
+        )
+        assert collected.structured_content["inbox"]
+        await client.call_tool(
+            "delete_feed", {"name": collected.structured_content["name"]}
+        )
         removed = await client.call_tool("delete_feed", tools["delete_feed"])
         assert removed.structured_content["result"] is True
 
@@ -108,7 +117,7 @@ async def test_message_reference_examples_work_through_mcp(tmp_path):
     async with Client(
         create_server(tmp_path / "agenda.db"), extensions=[EventsClientExtension()]
     ) as client:
-        await client.call_tool("create_feed", {"name": request["feed"], "inbox": True})
+        await client.call_tool("create_topic", {"name": request["feed"], "inbox": True})
         filters = {"feeds": [request["feed"]], "types": [name]}
         cursor = (await poll_events_mcp(client, FEED_EVENT, filters)).cursor
         result = await client.call_tool("publish", request)
@@ -186,9 +195,11 @@ def test_calendar_examples_use_the_dates_and_cadence_in_the_guide():
     now = datetime(2028, 6, 12, 12, tzinfo=UTC)
     schedules = []
     for index, (tool, args) in enumerate(arguments("schedules.mdx")):
-        assert tool == "create_feed"
+        assert tool == "create_clock"
         assert args.pop("preview", False) == (index >= 2)
-        schedule = Definition.create(now=now, **args).clock
+        schedule = Definition.create(
+            args.pop("name"), now=now, type="clock", config=args
+        ).clock
         assert schedule is not None
         schedules.append(schedule)
     assert [s.next_at.hour for s in schedules] == [12, 13, 13, 13]
@@ -205,9 +216,11 @@ def test_documented_event_matches_the_documented_request(tmp_path):
     raw = dict(arguments("reference/event.mdx"))["clock.fired"]
     event = EventOccurrence.model_validate(raw)
     assert event.name == FEED_EVENT
-    request = dict(arguments("reference/tools.mdx"))["create_feed"]
+    request = dict(arguments("reference/tools.mdx"))["create_clock"]
     now = datetime(2028, 6, 12, 13, tzinfo=UTC)
-    definition = Definition.create(now=now, **request)
+    definition = Definition.create(
+        request.pop("name"), now=now, type="clock", config=request
+    )
     assert definition.clock is not None
     store = SQLiteStore(tmp_path / "clock.db")
     store.create(definition)
@@ -249,17 +262,12 @@ def test_docs_list_the_fixed_incident_services():
 
 async def test_earthquake_example_matches_the_public_threshold_schema(tmp_path):
     examples = dict(arguments("catalog/earthquakes.mdx"))
-    request = examples["create_feed"]
-    assert request["type"] == "earthquake"
-    minimum = request["config"]["min_magnitude"]
+    request = examples["create_earthquake_feed"]
+    minimum = request["min_magnitude"]
     assert minimum <= examples["data"]["payload"]["details"]["magnitude"]
     async with Client(create_server(tmp_path / "earthquake-schema.db")) as client:
-        listing = await client.call_tool("list_feed_types", {})
-    [schema] = [
-        item["config_schema"]
-        for item in listing.structured_content["result"]
-        if item["type"] == request["type"]
-    ]
+        tools = {tool.name: tool for tool in await client.list_tools()}
+    schema = tools["create_earthquake_feed"].input_schema
     threshold = schema["properties"]["min_magnitude"]
     assert threshold["type"] == "number"
     assert threshold["minimum"] == 0
@@ -279,12 +287,12 @@ async def test_docs_catalog_family_examples_work_through_mcp(
     tmp_path, monkeypatch, catalog_snapshots, page
 ):
     examples = dict(arguments(f"catalog/{page}.mdx"))
-    request = examples["create_feed"]
+    [tool] = [name for name in examples if name.startswith("create_")]
+    request = examples[tool]
     filters = examples[FEED_EVENT]
     sample = catalog_snapshots[page]
     if page == "incidents":
-        assert request["type"] == "incidents"
-        assert request["config"]["service"] == "github"
+        assert request["service"] == "github"
 
     def snapshot(http_request):
         assert http_request.method == "GET"
@@ -317,8 +325,8 @@ async def test_docs_catalog_family_examples_work_through_mcp(
         asyncio.TaskGroup() as tasks,
     ):
         incoming, cursor = await next_push(client, FEED_EVENT, filters, stack, tasks)
-        receipt = (await client.call_tool("create_feed", request)).structured_content
-        assert receipt["config"] == request["config"]
+        receipt = (await client.call_tool(tool, request)).structured_content
+        assert {"name": receipt["name"], **receipt["config"]} == request
         assert examples["data"]["type"] in receipt["events"]
         event = await incoming
         assert event.data == examples["data"]
@@ -330,7 +338,7 @@ async def test_rain_guide_alerts_when_tomorrows_forecast_crosses_threshold(
     tmp_path, monkeypatch
 ):
     examples = dict(arguments("catalog/rain.mdx"))
-    request = examples["create_feed"]
+    request = examples["create_weather_feed"]
     filters = examples[FEED_EVENT]
     zone = ZoneInfo("America/Los_Angeles")
     observed_at = datetime(2026, 12, 25, 22, tzinfo=UTC)
@@ -405,9 +413,11 @@ async def test_rain_guide_alerts_when_tomorrows_forecast_crosses_threshold(
         asyncio.TaskGroup() as tasks,
     ):
         incoming, cursor = await next_push(client, FEED_EVENT, filters, stack, tasks)
-        receipt = (await client.call_tool("create_feed", request)).structured_content
+        receipt = (
+            await client.call_tool("create_weather_feed", request)
+        ).structured_content
         assert receipt["name"] == "seattle-rain"
-        assert receipt["config"] == request["config"]
+        assert {"name": receipt["name"], **receipt["config"]} == request
         assert set(receipt["events"]) == {"rain.forecast"}
         event = await incoming
         assert reads >= 2
@@ -487,8 +497,8 @@ async def test_subscriptions_guide_request_and_reply(private_endpoint):
         AsyncExitStack() as stack,
         asyncio.TaskGroup() as tasks,
     ):
-        await caller.call_tool("create_feed", {"name": "test-requests"})
-        await caller.call_tool("create_feed", {"name": "test-results", "inbox": True})
+        await caller.call_tool("create_topic", {"name": "test-requests"})
+        await caller.call_tool("create_topic", {"name": "test-results", "inbox": True})
         results, _ = await next_push(
             caller, FEED_EVENT, {"feeds": ["test-results"]}, stack, tasks
         )
@@ -524,17 +534,17 @@ async def test_subscriptions_guide_push_worker(tmp_path, private_endpoint, capsy
         )
         task = asyncio.create_task(worker["listen"]())
         try:
-            request = dict(arguments("reference/tools.mdx"))["create_feed"]
+            request = dict(arguments("reference/tools.mdx"))["create_clock"]
             async with Client(private_endpoint, auth="docs-token") as caller:
-                await caller.call_tool("create_feed", short_alarm(request))
+                await caller.call_tool("create_clock", short_alarm(request))
                 record = await first_retained_event(caller, request["name"])
             output = ""
             while not task.done():
                 output += capsys.readouterr().out
                 if record["event_id"] in output:
-                    assert request["config"]["note"] in output
+                    assert request["note"] in output
                     assert request["name"] in output
-                    assert request["config"]["context"]["package"] in output
+                    assert request["context"]["package"] in output
                     break
                 await asyncio.sleep(0.05)
             else:
@@ -556,11 +566,11 @@ async def first_retained_event(client, feed):
 
 
 def short_alarm(request):
-    return {**request, "config": {**request["config"], "when": "in 2s"}}
+    return {**request, "when": "in 2s"}
 
 
 async def test_standalone_listener_receives_documented_schedule(private_endpoint):
-    request = dict(arguments("reference/tools.mdx"))["create_feed"]
+    request = dict(arguments("reference/tools.mdx"))["create_clock"]
     listener = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -582,7 +592,7 @@ async def test_standalone_listener_receives_documented_schedule(private_endpoint
             else:
                 pytest.fail("Listener exited before its push stream was ready")
             async with Client(private_endpoint, auth="docs-token") as caller:
-                receipt = await caller.call_tool("create_feed", short_alarm(request))
+                receipt = await caller.call_tool("create_clock", short_alarm(request))
             raw, errors = await listener.communicate()
             assert listener.returncode == 0, errors.decode()
             event = EventOccurrence.model_validate_json(raw)
@@ -594,8 +604,8 @@ async def test_standalone_listener_receives_documented_schedule(private_endpoint
             assert datetime.fromisoformat(
                 payload["scheduled_for"]
             ) == datetime.fromisoformat(due)
-            assert payload["note"] == request["config"]["note"]
-            assert payload["context"] == request["config"]["context"]
+            assert payload["note"] == request["note"]
+            assert payload["context"] == request["context"]
     finally:
         if listener.returncode is None:
             listener.terminate()
@@ -629,8 +639,8 @@ async def test_webhook_receiver_and_subscription_examples(
             )
             await subscriber["subscribe"]()
             async with Client(endpoint, auth="docs-token") as caller:
-                request = dict(arguments("reference/tools.mdx"))["create_feed"]
-                await caller.call_tool("create_feed", short_alarm(request))
+                request = dict(arguments("reference/tools.mdx"))["create_clock"]
+                await caller.call_tool("create_clock", short_alarm(request))
                 record = await first_retained_event(caller, request["name"])
             while record["event_id"] not in capsys.readouterr().out:
                 await asyncio.sleep(0.05)
@@ -693,7 +703,7 @@ async def test_reviews_guide_forwards_only_the_branch_of_passing_builds(
             Client(url) as publisher,
             Client(relay, extensions=[EventsClientExtension()]) as reviewer,
         ):
-            await publisher.call_tool("create_feed", {"name": report["feed"]})
+            await publisher.call_tool("create_topic", {"name": report["feed"]})
             subscription = subscribe_events(
                 reviewer, FEED_EVENT, {"feeds": ["passed-builds"]}, delivery="push"
             )
@@ -736,14 +746,11 @@ async def test_configurable_wheels_type_from_guide(tmp_path, monkeypatch):
     script.write_text(source, encoding="utf-8")
     server = runpy.run_path(str(script), init_globals=scope)["server"]
     async with Client(server) as client:
-        listing = await client.call_tool("list_feed_types", {})
-        assert "wheels" in {
-            item["type"] for item in listing.structured_content["result"]
-        }
-        result = await client.call_tool(
-            "create_feed",
-            {"name": "builds", "type": "wheels", "config": {"seconds": 30}},
-        )
+        tools = {t.name: t for t in await client.list_tools()}
+        schema = tools["create_wheels_feed"].input_schema
+        assert "seconds" in schema["properties"]
+        request = dict(arguments("feeds.mdx"))["create_wheels_feed"]
+        result = await client.call_tool("create_wheels_feed", request)
         details = result.structured_content
         assert details["config"] == {"seconds": 30}
         assert (

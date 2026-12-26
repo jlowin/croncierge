@@ -14,16 +14,13 @@ Croncierge checks every 15 minutes by default. The first successful check record
 The feed follows the account ID it found on the first check. If someone else later takes the same username, the feed continues following the original account.
 
 <Accordion title="MCP request and subscription">
-  Pass the username without `@` to [`create_feed`](/reference/tools#create_feed).
+  Pass the username without `@` to [`create_x_feed`](/reference/tools#more-feed-tools).
 
-  ```json create_feed
+  ```json create_x_feed
   {
     "name": "nasa-posts",
-    "type": "x",
-    "config": {
-      "username": "nasa",
-      "every": "15m"
-    }
+    "username": "nasa",
+    "every": "15m"
   }
   ```
 

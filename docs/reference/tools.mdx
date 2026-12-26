@@ -4,9 +4,13 @@ sidebarTitle: "Tools"
 description: "Create a feed, control what it produces, publish a message, and read retained events."
 ---
 
-All clients share the feeds on this server. Use [`list_feeds`](#list_feeds) to find a feed you can [subscribe to](/subscriptions). To start a new one, pass its type and settings to [`create_feed`](#create_feed). For example, a [PyPI feed](/catalog/pypi) takes a package name. [`list_feed_types`](#list_feed_types) shows the settings your server accepts.
+Each kind of feed has its own creation tool. Use [`create_clock`](#create_clock) for a reminder, [`create_topic`](#create_topic) for messages, or [`create_pypi_feed`](#create_pypi_feed) for Python releases. To follow an existing feed, find its name with [`list_feeds`](#list_feeds) and [subscribe](/subscriptions).
 
-The examples show MCP tool arguments. In FastMCP, call `await client.call_tool(name, arguments)`. Read an object from `structured_content` or a list or boolean from `structured_content["result"]`.
+## Discover tools
+
+MCP’s `tools/list` response gives your client the available tools, their arguments, and their defaults. For example, a server with [web checks](/catalog/web) enabled offers `create_uptime_feed`. All clients share the feeds on a standalone server.
+
+The examples below show the arguments for each tool. With FastMCP, use `await client.list_tools()` for discovery and `await client.call_tool(name, arguments)` to make a call. Read an object from `structured_content` or a list or boolean from `structured_content["result"]`.
 
 ## list_feeds
 
@@ -18,78 +22,156 @@ List feeds alphabetically. Optional filters `type`, `status` and `inbox` must al
 
 `limit` defaults to 50 and accepts 1–100. `offset` defaults to zero. To list only rain feeds, use `{"type":"rain"}`.
 
-## list_feed_types
+## Creating feeds
 
-Find out which types you can create. Each entry describes its configuration schema and whether it accepts messages by default. Listing the types makes no upstream requests.
-
-```json list_feed_types
-{}
-```
-
-| Type | What produces an event | Configuration |
-| --- | --- | --- |
-| `topic` | A call to [publish](#publish) | None. Omit `type` to use this default. |
-| `clock` | A [deadline](/schedules) passes | `when`, optionally `timezone`, `start`, `until`, `note` and `context` |
-| `aggregate` | An event arrives on any of its inputs | `sources`, a list of 1–64 distinct feed names |
-| `pypi` | A stable [PyPI release](/catalog/pypi) | `package`, optional `every` (default `5m`) |
-| `npm` | A stable [npm release](/catalog/npm) | `package`, optional `every` (default `10m`) |
-| `github` | A published [GitHub release](/catalog/github) | `repository` as `owner/repo`, optional `every` (default `20m`) |
-| `incidents` | A [service incident update](/catalog/incidents) | `service` such as `github`, optional `every` (default `2m`) |
-| `earthquake` | A [USGS report](/catalog/earthquakes) at or above the minimum | Optional `min_magnitude` (default `4.5`) and `every` (default `2m`) |
-| `rain` | A qualifying [US rain forecast](/catalog/rain), once per local date | `latitude`, `longitude`, optional `day` (`tomorrow`), `threshold` (`50`), and `every` (`1h`) |
-
-Operators can enable [article feeds](/catalog/articles) and [web checks](/catalog/web) on approved origins. Each accepts a `url` and an optional `every` (default `5m`).
-
-| Type | Additional settings | Event types |
-| --- | --- | --- |
-| [`articles`](/catalog/articles) | Optional `path_prefix`, default `/` | `article.published` |
-| [`uptime`](/catalog/web#check-an-http-status) | Optional `expect`, default `200` | `uptime.down`, `uptime.up` |
-| [`json`](/catalog/web#compare-a-json-field) | `path`, `equals` | `json.matched`, `json.cleared` |
-| [`statuspage`](/catalog/web#add-a-statuspage-site) | Use the origin alone for `url` | `status.incident` |
-| [`ai`](/catalog/decisions#follow-an-answer) | `question`, requires an operator-supplied decision model | `ai.matched`, `ai.cleared` |
-
-For [`prompt`](/catalog/decisions#ask-about-approved-pages), the operator supplies a generator and a list of exact pages. Pass `question` and optional `every` (default `1h`). A first “yes” sends `prompt.matched`. A later “no” sends `prompt.cleared`. Each check uses the model.
-
-Stock, price, and X feeds require a data source configured in Python. Keep credentials on the server.
-
-| Type | Source and condition | Default interval |
-| --- | --- | --- |
-| [`stock`](/catalog/stocks) | `symbol` and one of `above`, `below`, or `percent` | `5m` |
-| [`price`](/catalog/prices) | `product`, optional `currency`, and either `above` or `below` | `5m` |
-| [`x`](/catalog/x) | `username` without `@` | `15m` |
-
-Operators can disable the catalog or supply additional types. A feed attached in Python can also appear as `installed` in listings. Only the operator can supply its code.
-
-## create_feed
-
-A new feed can alert on its first check. [Subscribe to its name first](/subscriptions#catch-the-first-alert) for a qualifying forecast, a price or stock alert, a failed uptime check, a matching JSON value, or a “yes” from either AI feed. Feeds for new releases, incidents, earthquakes, articles, and X posts skip existing items.
-
-This clock fires once, one minute from the server’s current time.
-
-```json create_feed
-{
-  "name": "review",
-  "type": "clock",
-  "config": {
-    "when": "in 1m",
-    "note": "Review the FastMCP build",
-    "context": {"package": "fastmcp"}
-  }
-}
-```
+Pass the feed’s settings alongside its `name`. For example, `when` goes directly in the arguments to `create_clock`. To change settings later, use [`update_feed`](#update_feed) with a `config` patch.
 
 - `name` accepts 1–96 ASCII letters, digits and underscores. After the first character, you can also use `.`, `/` and `-`. Names are case sensitive. A duplicate name fails.
-- `config` holds settings specific to the type. For example, `{"sources":["review","reviews"]}` collects future events from two existing feeds. Each source keeps its own history.
-- For [external feeds](/catalog), `config.every` accepts one positive whole number of minutes, hours, or days from `1m` through `365d`. For sources in the catalog, each distinct interval can have one feed.
 - `retention` defaults to `24h`. Use a positive whole number followed by `s`, `m`, `h` or `d`, up to 366 days.
 - Set `inbox` to `true` and omit `retention` to keep entries until you delete them or the feed.
-- Set `preview` to `true` to validate the request and preview up to three deadlines without saving or starting the feed. Relative delays are recalculated when you create it.
+- Set `preview` to `true` to validate the request without saving or starting the feed.
+
+A short timer or a condition that already matches can produce an event right away. [Subscribe to the name first](/subscriptions#catch-the-first-alert) to catch the first alert.
 
 ### Receipt
 
-`create_feed`, `get_feed` and `update_feed` return the current definition and status. `now` is the server’s time. A clock includes its next UTC deadline in `next_at` and up to three local timestamps in `upcoming`. A paused clock has no upcoming times.
+Creation tools, `get_feed` and `update_feed` return the feed’s `type`, `config`, and status. `now` is the server’s time. A clock includes its next UTC deadline in `next_at` and up to three local timestamps in `upcoming`. A paused clock has no upcoming times.
 
 `events` maps event types to JSON schemas for `data.payload`. `subscription` gives the event name and arguments to pass to your MCP host. If your host uses these arguments to subscribe after creation, check [retained events](#list_events) once the subscription opens.
+
+## create_clock
+
+Set a [one-time or recurring reminder](/schedules). This clock fires one minute from the server’s current time. A preview shows up to three deadlines. Croncierge recalculates relative delays when you create the clock.
+
+```json create_clock
+{
+  "name": "review",
+  "when": "in 1m",
+  "note": "Review the FastMCP build",
+  "context": {"package": "fastmcp"}
+}
+```
+
+## create_topic
+
+Create a feed that accepts [messages](#publish). This example keeps review requests in an [inbox](/inboxes) until someone deletes them.
+
+```json create_topic
+{"name": "reviews", "inbox": true}
+```
+
+## create_aggregate
+
+Collect future events from 1–64 distinct feeds. Create the `review` clock and `reviews` topic above first. The [aggregate](/inboxes#collect-several-feeds-in-one-inbox) keeps its own copies, and each source keeps its own history.
+
+```json create_aggregate
+{
+  "name": "review-inbox",
+  "sources": ["review", "reviews"],
+  "inbox": true
+}
+```
+
+## External feeds
+
+The six examples below use `preview: true`. Omit it to start checking the source. Set `every` to a whole number of minutes, hours, or days from `1m` through `365d`. For [catalog sources](/catalog#change-the-interval), each distinct interval can have one feed per source.
+
+### create_pypi_feed
+
+Follow stable releases of a [Python package](/catalog/pypi). The default interval is five minutes.
+
+```json create_pypi_feed
+{
+  "name": "fastmcp-releases",
+  "package": "fastmcp",
+  "every": "10m",
+  "preview": true
+}
+```
+
+### create_npm_feed
+
+Follow stable releases of a [public npm package](/catalog/npm). Include the scope in `package` when it has one. The default interval is ten minutes.
+
+```json create_npm_feed
+{
+  "name": "mcp-sdk",
+  "package": "@modelcontextprotocol/sdk",
+  "preview": true
+}
+```
+
+### create_github_feed
+
+Follow [published GitHub releases](/catalog/github) for a public repository. The default interval is 20 minutes.
+
+```json create_github_feed
+{
+  "name": "fastmcp-github",
+  "repository": "prefecthq/fastmcp",
+  "every": "30m",
+  "preview": true
+}
+```
+
+### create_incident_feed
+
+Follow [incident reports and updates](/catalog/incidents#services) for a supported service. The default interval is two minutes.
+
+```json create_incident_feed
+{
+  "name": "github-status",
+  "service": "github",
+  "preview": true
+}
+```
+
+### create_earthquake_feed
+
+Follow [USGS earthquake reports](/catalog/earthquakes). The default minimum magnitude is 4.5 and the default interval is two minutes.
+
+```json create_earthquake_feed
+{
+  "name": "quakes",
+  "min_magnitude": 4.5,
+  "preview": true
+}
+```
+
+### create_weather_feed
+
+Check a [US rain forecast](/catalog/rain) for `today` or `tomorrow`. The defaults are tomorrow, a 50% threshold, and hourly checks. A qualifying forecast can alert on the first check and at most once per local forecast date.
+
+```json create_weather_feed
+{
+  "name": "seattle-rain",
+  "latitude": 47.61,
+  "longitude": -122.33,
+  "day": "tomorrow",
+  "threshold": 50,
+  "preview": true
+}
+```
+
+## More feed tools
+
+These tools appear when the operator enables their sources. The guides show the setup, request, and subscription for each one. Keep credentials on the server.
+
+| Tool | Source and settings |
+| --- | --- |
+| [`create_articles_feed`](/catalog/articles) | Feed or sitemap `url`, optional `path_prefix` |
+| [`create_uptime_feed`](/catalog/web#check-an-http-status) | Endpoint `url`, optional `expect` |
+| [`create_json_feed`](/catalog/web#compare-a-json-field) | `url`, field `path`, and target value `equals` |
+| [`create_statuspage_feed`](/catalog/web#add-a-statuspage-site) | Statuspage origin in `url` |
+| [`create_ai_feed`](/catalog/decisions#follow-an-answer) | Approved page `url` and a yes-or-no `question` |
+| [`create_prompt_feed`](/catalog/decisions#ask-about-approved-pages) | A `question` about pages selected by the operator |
+| [`create_stock_feed`](/catalog/stocks) | `symbol` and one of `above`, `below`, or `percent` |
+| [`create_price_feed`](/catalog/prices) | `product`, optional `currency`, and either `above` or `below` |
+| [`create_x_feed`](/catalog/x) | `username` without `@` |
+
+Each accepts `every`. The default is five minutes except for X posts (15 minutes) and prompts (one hour). Each prompt check uses a model and can incur charges.
+
+A [custom feed type](/feeds#offer-a-configurable-type) adds its own tool. For example, registering `wheels` adds `create_wheels_feed`.
 
 ## get_feed
 
@@ -109,7 +191,7 @@ Pause a feed. Send `paused: false` to resume it.
 {"name": "review", "paused": true}
 ```
 
-- `config` patches the supplied fields. Changing a clock’s timing rule recalculates its deadlines. Replacing an aggregate’s `sources` affects future arrivals. Changing the interval of a built-in feed preserves its checkpoint. [Custom feed types](/feeds#offer-a-configurable-type) can opt in with `cadence_field`. Switching to another source starts a new one.
+- To change feed settings, put only the fields you want to change in `config`. For example, `{"name":"review","config":{"when":"in 5m"}}` moves the reminder to five minutes from now. Changing a clock’s timing rule recalculates its deadlines. Replacing an aggregate’s `sources` affects future arrivals. Changing the interval of a built-in feed preserves its checkpoint. [Custom feed types](/feeds#offer-a-configurable-type) can opt in with `cadence_field`. Switching to another source starts a new one.
 - `snooze_until` delays the next clock firing to a future time or delay and resumes a paused clock. It must fall at or after the next deadline and within any end time.
 - `retention` changes the expiry of future entries on a regular feed. Inbox mode is fixed at creation.
 
@@ -123,7 +205,7 @@ Stop the feed and remove its retained events. Existing copies in other feeds rem
 
 ## publish
 
-First create an inbox with `create_feed` and `{"name":"reviews","inbox":true}`. Send a message to it.
+Send a message to the [`reviews` topic](#create_topic).
 
 ```json publish
 {
@@ -154,17 +236,3 @@ Remove one entry from an inbox, using the `event_id` from `list_events`. This re
 ```json delete_event
 {"feed": "reviews", "event_id": "56d523ae1f87480b8dd90239bce84e80"}
 ```
-
-## list_catalog
-
-Use this lookup when working with catalog source IDs for packages, repositories, service incidents, or earthquakes. Omit `query` to browse configured feeds, example projects, supported status pages, and a sample USGS threshold.
-
-An exact source ID such as `pypi/requests`, `npm/@modelcontextprotocol/sdk`, or `github/prefecthq/fastmcp` works even for a project outside the examples. The lookup checks the ID’s format locally. It makes no network requests, so the first successful check confirms that Croncierge can read the source. Other queries match part of a source ID, description, or feed name, ignoring case.
-
-```json list_catalog
-{"query": "fastmcp"}
-```
-
-Each result gives the source ID, description, `every_seconds`, and event kinds. A source can have several feeds with different intervals. Choose a `feed` by its interval and check its `status` with [get_feed](#get_feed). A null `feed` means the source is unconfigured and `every_seconds` shows the default. Servers started with `--no-catalog` omit this tool.
-
-For compatibility, `type: "catalog"` accepts a source ID in `config.source`, such as `pypi/fastmcp`, `status/github`, or `earthquakes/2.5`. It shares the corresponding type’s default interval. If a feed already checks the same source at the same interval, you can [subscribe](/subscriptions) to it by name.
