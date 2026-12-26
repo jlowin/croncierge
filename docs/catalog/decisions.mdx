@@ -76,35 +76,41 @@ You’ll get the first “yes” and a link to the cited page, even if the incid
 
 ## Enable decisions in Python
 
-Both previews require a compatible Dagster AI API. Tests used revision `e53b9d8` with [an offline decision adapter](https://github.com/jlowin/croncierge/blob/main/tests/test_web_feeds.py) and [a local model fixture](https://github.com/jlowin/croncierge/blob/main/tests/test_prompts.py). A public package release and live inference providers remain unverified.
+These previews require access to Dagster AI. Set `DAGSTER_AI_DIR` to the absolute path of a checkout at revision `e53b9d8`. Run the commands below from the directory containing your feed module. They use a separate Python 3.12 environment because that revision pins Dagster 1.13.33. Tests used [an offline decision adapter](https://github.com/jlowin/croncierge/blob/main/tests/test_web_feeds.py) and [a local model fixture](https://github.com/jlowin/croncierge/blob/main/tests/test_prompts.py). A public Dagster AI release and live inference providers remain unverified.
 
-That revision requires Python below 3.14 and pins Dagster 1.13.33. Use a separate environment from the [Dagster sensor example](/dagster#try-it-locally), which uses 1.13.35. The decision adapter test used Python 3.12.
+Each example exports `feed_types` from a trusted Python file. When a client creates a feed, [embedded Dagster](/dagster) runs the checks. Set the provider key in the server environment and pass its name to `--feed-env`. For [external workers](/dagster#connect-data-sources), install the module and configure the key there too.
 
-Keep provider credentials on the server. External inference requires `allow_external=True` and can send the question and extracted page text to the provider. Only enable it if you can share those inputs and pay for checks started by any client of this server.
+External inference requires `allow_external=True` and can send the question and extracted page text to the provider. Only enable it if you can share those inputs and pay for checks started by any client of this server.
 
 <Accordion title="One page with a decision model">
-  Supply a configured `dagster_ai.AI` instance with one `decision_model` and no fallbacks. Use a native decision model or a trusted custom `DecisionAdapter`. The CLI and provider credentials alone never enable this feed.
+  Choose one native decision model or a trusted custom `DecisionAdapter` without fallbacks. This example uses TypeSafe Jev. Save it as `decisions.py` and set `TYPESAFE_API_KEY`.
 
-  ```python
-  from croncierge import Croncierge
+  ```python decisions.py
+  from dagster_ai import AI
+
   from croncierge.web_feeds import web_feed_types
 
-
-  def make_server(ai):
-      types = web_feed_types(origins=["https://status.npmjs.org"], ai=ai)
-      return Croncierge("decisions.db", feed_types=types)
+  ai = AI(decision_model="typesafe:jev-latest", allow_external=True)
+  feed_types = web_feed_types(origins=["https://status.npmjs.org"], ai=ai)
   ```
 
-  Start the server with `make_server(ai).run(transport="http", host="127.0.0.1", port=8765)`. This also enables [web checks](/catalog/web) and [article feeds](/catalog/articles) for the same origin. The default local scheduler works without a Dagster daemon. For [Dagster polling](/catalog/web#check-approved-websites-with-dagster), supply the same configuration to the sensor.
+  Start Croncierge with Dagster AI’s `typesafe` extra.
+
+  ```bash
+  uv run --no-project --python 3.12 --with croncierge --with "${DAGSTER_AI_DIR}[typesafe]" \
+    croncierge --db decisions.db --feed-module ./decisions.py \
+    --feed-env TYPESAFE_API_KEY
+  ```
+
+  Look for `create_ai_feed` and try the [npm publishing check](#follow-an-answer). The module also enables [web checks](/catalog/web) and [article feeds](/catalog/articles) for the same origin.
 </Accordion>
 
 <Accordion title="Approved pages with a multi-turn prompt">
-  Give `prompt_feed_type` one to eight exact public HTTPS URLs and a dedicated Dagster AI generator without fallbacks. Replace the illustrative model name with one your provider supports for tool calls and structured output.
+  Give `prompt_feed_type` one to eight exact public HTTPS URLs and a dedicated Dagster AI generator without fallbacks. Save this example as `prompt_server.py` and set `OPENAI_API_KEY`. Replace the illustrative model name with one your provider supports for tool calls and structured output.
 
   ```python prompt_server.py
   from dagster_ai import AI
 
-  from croncierge import Croncierge
   from croncierge.prompts import prompt_feed_type
 
   ai = AI(
@@ -115,15 +121,15 @@ Keep provider credentials on the server. External inference requires `allow_exte
   )
   pages = {"npm": "https://status.npmjs.org/"}
   feed_types = [prompt_feed_type(ai, pages=pages)]
-
-  if __name__ == "__main__":
-      server = Croncierge("prompts.db", feed_types=feed_types)
-      server.run(transport="http", host="127.0.0.1", port=8765)
   ```
 
-  Each check calls `ai.prompt` with one read-only tool. It allows up to three model turns and two page reads. Set a timeout of at most 30 seconds per check and an output limit of at most 4,096 tokens per model request. Use provider spending controls to cap total costs.
+  ```bash
+  uv run --no-project --python 3.12 --with croncierge --with "$DAGSTER_AI_DIR" \
+    croncierge --db prompts.db --feed-module ./prompt_server.py \
+    --feed-env OPENAI_API_KEY
+  ```
 
-  For [Dagster polling](/dagster#connect-data-sources), supply the same `feed_types` to the server and sensor.
+  Look for `create_prompt_feed` and try the [provenance check](#ask-about-approved-pages). Each check calls `ai.prompt` with one read-only tool. It allows up to three model turns and two page reads. Set a timeout of at most 30 seconds per check and an output limit of at most 4,096 tokens per model request. Use provider spending controls to cap total costs.
 </Accordion>
 
 ## Choose the page

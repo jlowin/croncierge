@@ -433,7 +433,9 @@ async def test_aggregate_discloses_schema_collision_while_sources_keep_exact_sch
         return None
 
     combined = Feed("combined", sources=[issues, releases], publishable=True)
-    server = Croncierge(tmp_path / "broker.db", feeds=[issues, releases, combined])
+    server = Croncierge(
+        tmp_path / "broker.db", feeds=[issues, releases, combined], scheduler="local"
+    )
     async with Client(server) as client:
         for name, model in (("issues", Issue), ("releases", Release)):
             result = await client.call_tool("get_feed", {"name": name})

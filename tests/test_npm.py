@@ -51,7 +51,7 @@ async def test_scoped_registry_source_uses_public_origin_and_tracks_stable_chang
         "_client",
         lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     )
-    server = Croncierge(tmp_path / "db")
+    server = Croncierge(tmp_path / "db", scheduler="local")
     details = await server.create_feed("news", type="npm", config={"package": package})
     assert details.config == {"package": package, "every": "10m"}
     assert set(details.events) == {"npm.release"}

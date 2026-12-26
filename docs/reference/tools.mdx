@@ -181,7 +181,9 @@ Inspect a single feed, including the [payload schemas](/reference/event) and the
 {"name": "review"}
 ```
 
-For a running polling feed, `check.status` is `pending` during its first check, `ok` after success, or `retrying` after failure. `check.last_success_at` is null until a check succeeds. A successful check can produce zero events. The local scheduler normally resets this diagnostic when a producer restarts. The [Dagster sensor](/dagster) saves check status in SQLite. Both keep the feed’s checkpoint.
+For an active polling feed, `check.status` is `pending` until the first result, `ok` after success, or `retrying` after failure. `check.last_success_at` is null until a check succeeds. A successful check can produce zero events.
+
+Once Croncierge registers the feed with [Dagster](/dagster), `check.job` and `check.trigger` identify the job and its schedule or sensor. `check.location` reports the scheduler’s progress separately. A location can be `ready` while the first check is still `pending`.
 
 ## update_feed
 

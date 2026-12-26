@@ -31,6 +31,10 @@ class Book(Protocol):
     def cancel(self, schedule_id: str) -> bool: ...
 
 
+class AlreadyRunning(RuntimeError):
+    """Another process holds this broker or feed lock."""
+
+
 class SQLiteFile:
     """Connection and single-process ownership shared by both database formats."""
 
@@ -63,7 +67,7 @@ class SQLiteFile:
                     sqlite3.SQLITE_LOCKED,
                 ):
                     raise
-                raise RuntimeError(
+                raise AlreadyRunning(
                     f"Another Croncierge server already runs {path}. "
                     "Connect both clients to one HTTP server or choose a different --db."
                 ) from None

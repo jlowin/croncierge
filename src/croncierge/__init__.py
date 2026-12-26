@@ -1,5 +1,6 @@
 """Scheduled callbacks, messages, and feeds for MCP clients."""
 
+from ._location import DagsterDeployment
 from .catalog import FeedInfo, available_feeds, get_feed
 from .definitions import FeedType
 from .events import FeedEvent
@@ -16,6 +17,7 @@ from .feeds import (
 )
 from .messages import MESSAGE_EVENT, Message
 from .models import Fired, Schedule
+from .postgres import PostgresStore
 from .server import EVENT, Croncierge, create_server
 from .sqlite import SQLiteStore
 from .storage import Store
@@ -29,6 +31,7 @@ __all__ = [
     "Batch",
     "Clock",
     "Croncierge",
+    "DagsterDeployment",
     "Feed",
     "FeedEvent",
     "FeedInfo",
@@ -39,6 +42,7 @@ __all__ = [
     "MCPFeed",
     "Message",
     "NamedEvent",
+    "PostgresStore",
     "SQLiteStore",
     "Schedule",
     "Store",

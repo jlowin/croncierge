@@ -211,7 +211,7 @@ async def test_release_feed_is_opt_in(tmp_path):
 async def test_release_push_matches_wire_poll_and_typed_discovery(tmp_path, live_index):
     feed, ready, settled, publish, uploaded = live_index
     database = tmp_path / "agenda.db"
-    server = create_server(database, feeds=[feed])
+    server = create_server(database, feeds=[feed], scheduler="local")
     filters = {"feeds": ["fastmcp"], "types": ["pypi.release"]}
     async with events_client(server) as client, asyncio.timeout(10):
         await ready.wait()
@@ -270,7 +270,7 @@ async def test_release_push_matches_wire_poll_and_typed_discovery(tmp_path, live
                 assert datetime.fromisoformat(payload["published_at"]) == uploaded
         assert len(set(ids.values())) == len(kinds)
 
-    restarted = create_server(database, feeds=[feed])
+    restarted = create_server(database, feeds=[feed], scheduler="local")
     async with events_client(restarted) as client:
         replay = await poll_events_mcp(client, FEED_EVENT, filters, cursor=cursor)
     assert {e.data["payload"]["version"]: e.event_id for e in replay.events} == ids
@@ -278,7 +278,7 @@ async def test_release_push_matches_wire_poll_and_typed_discovery(tmp_path, live
 
 async def test_publishing_to_release_feed_does_not_forge_release(tmp_path, live_index):
     feed, ready, _, _, _ = live_index
-    server = create_server(tmp_path / "agenda.db", feeds=[feed])
+    server = create_server(tmp_path / "agenda.db", feeds=[feed], scheduler="local")
     async with events_client(server) as client, asyncio.timeout(10):
         await ready.wait()
         filters = {"types": ["pypi.release"]}
@@ -366,7 +366,11 @@ async def test_feed_reaches_persisted_signed_webhook_after_restart(
                 timeout=1.0,
             )
             return create_server(
-                tmp_path / "agenda.db", auth=auth, webhooks=hooks, feeds=[source]
+                tmp_path / "agenda.db",
+                auth=auth,
+                webhooks=hooks,
+                feeds=[source],
+                scheduler="local",
             ).http_app()
 
         async with (
@@ -406,7 +410,7 @@ async def test_feed_reaches_persisted_signed_webhook_after_restart(
 async def test_release_poll_rejects_invalid_filter(tmp_path, live_index, arguments):
     feed, _, _, _, _ = live_index
     async with events_client(
-        create_server(tmp_path / "agenda.db", feeds=[feed])
+        create_server(tmp_path / "agenda.db", feeds=[feed], scheduler="local")
     ) as client:
         with pytest.raises(MCPError):
             await poll_events_mcp(client, FEED_EVENT, arguments)

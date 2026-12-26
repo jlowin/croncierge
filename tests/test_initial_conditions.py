@@ -41,6 +41,7 @@ async def test_first_json_match_push_history_and_rearm(tmp_path, monkeypatch):
         return create_server(
             tmp_path / "conditions.db",
             feed_types=web_feeds.web_feed_types(origins=[ORIGIN]),
+            scheduler="local",
         )
 
     def client(url):

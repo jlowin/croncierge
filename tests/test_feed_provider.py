@@ -33,6 +33,7 @@ async def test_discovery_comes_from_this_servers_models(tmp_path):
         tmp_path / "left.db",
         feed_types=[FeedType("observations", Settings, lambda _: observations)],
         catalog=False,
+        scheduler="local",
     )
     right = Croncierge(tmp_path / "right.db")
     async with Client(left) as custom, Client(right) as standard:
@@ -104,7 +105,9 @@ async def test_discovery_comes_from_this_servers_models(tmp_path):
 
 async def test_nested_settings_do_not_shadow_shared_controls(tmp_path):
     custom = FeedType("owned", Conflicting, lambda _: observations)
-    async with Client(Croncierge(tmp_path / "db", feed_types=[custom])) as client:
+    async with Client(
+        Croncierge(tmp_path / "db", feed_types=[custom], scheduler="local")
+    ) as client:
         tool = next(
             t for t in await client.list_tools() if t.name == "create_owned_feed"
         )
@@ -154,7 +157,7 @@ async def test_name_mapping_is_portable_unambiguous_and_order_independent(tmp_pa
     for index, order in enumerate((names, list(reversed(names)))):
         types = [FeedType(kind, Settings, lambda _: observations) for kind in order]
         async with Client(
-            Croncierge(tmp_path / f"{index}.db", feed_types=types)
+            Croncierge(tmp_path / f"{index}.db", feed_types=types, scheduler="local")
         ) as client:
             listing = {tool.name: tool for tool in await client.list_tools()}
             assert tools <= listing.keys()
@@ -185,7 +188,9 @@ async def test_custom_schema_references_resolve_at_the_tool_root(tmp_path):
         FeedType("articles", Detailed, lambda _: observations),
         FeedType("nested", DetailedConflict, lambda _: observations),
     ]
-    async with Client(Croncierge(tmp_path / "refs.db", feed_types=types)) as client:
+    async with Client(
+        Croncierge(tmp_path / "refs.db", feed_types=types, scheduler="local")
+    ) as client:
         tools = {t.name: t for t in await client.list_tools()}
         assert "quiet baseline" not in tools["create_articles_feed"].description
         assert (

@@ -11,9 +11,10 @@ from pathlib import Path
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 
 from . import _listen
+from ._location import DagsterDeployment
 from .catalog import available_feeds, get_feed, resolve_source
+from .postgres import PostgresStore
 from .server import Croncierge
-from .web_feeds import web_feed_types
 from .webhooks import AllowedWebhooks, encrypted_store
 
 MINT = "mint@4.3.204"
@@ -109,10 +110,16 @@ def main() -> None:
         help="docs opens Mintlify, demo opens the live viewer",
     )
     dev.add_argument("flags", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
-    parser.add_argument(
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument(
         "--db",
         default="~/.croncierge/schedules.db",
         help="SQLite broker database (default: %(default)s)",
+    )
+    storage.add_argument(
+        "--postgres",
+        action="store_true",
+        help="Share storage with remote workers using CRONCIERGE_POSTGRES_DSN.",
     )
     parser.add_argument(
         "--stdio", action="store_true", help="Run as a child of one MCP host"
@@ -127,6 +134,21 @@ def main() -> None:
         "--webhook-origin", action="append", help="Allow an exact HTTPS callback origin"
     )
     parser.add_argument(
+        "--webhook-dir",
+        help="Persistent directory for encrypted webhook leases. Required with --postgres and --webhook-origin.",
+    )
+    parser.add_argument(
+        "--feed-module",
+        help="Trusted Python module or .py file exporting feed_types or feeds.",
+    )
+    parser.add_argument(
+        "--feed-env",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="Forward one named environment variable to embedded feed workers. Repeat for more.",
+    )
+    parser.add_argument(
         "--feed",
         action="append",
         default=[],
@@ -137,7 +159,7 @@ def main() -> None:
         "--allow-feed-origin",
         action="append",
         metavar="HTTPS_ORIGIN",
-        help="Allow uptime, json, articles and statuspage feeds on this exact public HTTPS origin. Repeat to allow more. Local scheduler only.",
+        help="Allow uptime, json, articles and statuspage feeds on this exact public HTTPS origin. Repeat to allow more.",
     )
     parser.add_argument(
         "--no-catalog",
@@ -146,9 +168,17 @@ def main() -> None:
     )
     parser.add_argument(
         "--scheduler",
-        choices=("local", "dagster"),
-        default="local",
-        help="Drive periodic feeds locally or from the croncierge.dagster sensor sharing this SQLite database.",
+        choices=("embedded", "dagster", "dagster-plus"),
+        default="embedded",
+        help="Run periodic checks in embedded Dagster (default) or a dedicated code location.",
+    )
+    parser.add_argument(
+        "--dagster-url",
+        help="Full GraphQL URL. Use CRONCIERGE_DAGSTER_TOKEN for authentication.",
+    )
+    parser.add_argument(
+        "--dagster-location",
+        help="Name of the dedicated Dagster code location.",
     )
     args = parser.parse_args()
     if args.command == "listen":
@@ -165,17 +195,47 @@ def main() -> None:
     if args.command == "dev":
         _dev(dev, args.target, args.flags)
         return
-    web_types = ()
-    if args.allow_feed_origin:
-        if args.scheduler == "dagster":
+    scheduler = args.scheduler
+    dagster_env = {}
+    if scheduler == "embedded":
+        if args.dagster_url or args.dagster_location or args.postgres:
             parser.error(
-                "For --allow-feed-origin with Dagster, use Python and pass the same "
-                "feed_types=web_feed_types(origins=[...]) to Croncierge and feed_sensor."
+                "For an external deployment, set --scheduler dagster or dagster-plus."
             )
+        for key in args.feed_env:
+            if not key.isidentifier() or key in {
+                "CRONCIERGE_TOKEN",
+                "CRONCIERGE_WEBHOOK_KEY",
+                "CRONCIERGE_DAGSTER_TOKEN",
+                "CRONCIERGE_POSTGRES_DSN",
+            }:
+                parser.error(
+                    "Use --feed-env with the name of a feed-specific variable."
+                )
+            if key not in os.environ:
+                parser.error(f"Missing feed environment variable {key}.")
+            dagster_env[key] = os.environ[key]
+    else:
+        if args.feed_env:
+            parser.error("Configure feed credentials on the external Dagster workers.")
+        if not (args.dagster_url and args.dagster_location):
+            parser.error(
+                "Set --dagster-url and --dagster-location for an external deployment."
+            )
+        if scheduler == "dagster-plus" and not args.postgres:
+            parser.error("Dagster+ requires --postgres for shared storage.")
         try:
-            web_types = web_feed_types(origins=args.allow_feed_origin)
+            scheduler = DagsterDeployment(
+                args.dagster_url,
+                args.dagster_location,
+                token=os.getenv("CRONCIERGE_DAGSTER_TOKEN"),
+                plus=scheduler == "dagster-plus",
+            )
         except ValueError as exc:
-            parser.error(f"argument --allow-feed-origin: {exc}")
+            parser.error(str(exc))
+    dsn = os.getenv("CRONCIERGE_POSTGRES_DSN") if args.postgres else None
+    if args.postgres and not dsn:
+        parser.error("--postgres requires CRONCIERGE_POSTGRES_DSN.")
     token = os.environ.get("CRONCIERGE_TOKEN")
     if args.stdio and (token or args.webhook_origin):
         parser.error("Use HTTP for bearer auth and webhook subscriptions.")
@@ -206,7 +266,15 @@ def main() -> None:
                 "Set CRONCIERGE_WEBHOOK_KEY to a persistent Fernet key for webhook leases."
             )
         path = Path(args.db).expanduser()
-        directory = path.with_name(path.name + ".webhooks")
+        if args.postgres and not args.webhook_dir:
+            parser.error(
+                "Set --webhook-dir for this PostgreSQL broker's encrypted leases."
+            )
+        directory = (
+            Path(args.webhook_dir).expanduser()
+            if args.webhook_dir
+            else path.with_name(path.name + ".webhooks")
+        )
         hooks = AllowedWebhooks(
             args.webhook_origin, store=encrypted_store(directory, key)
         )
@@ -216,15 +284,25 @@ def main() -> None:
             parser.error("Pass each --feed ID only once.")
     except ValueError as exc:
         parser.error(f"argument --feed: invalid choice. {exc}")
-    server = Croncierge(
-        args.db,
-        auth=auth,
-        webhooks=hooks,
-        feeds=feeds,
-        feed_types=web_types,
-        catalog=not args.no_catalog,
-        scheduler=args.scheduler,
-    )
+    try:
+        server = Croncierge(
+            None if dsn else args.db,
+            store=PostgresStore(dsn) if dsn else None,
+            auth=auth,
+            webhooks=hooks,
+            feeds=feeds,
+            feed_origins=args.allow_feed_origin or (),
+            feed_module=args.feed_module,
+            catalog=not args.no_catalog,
+            scheduler=scheduler,
+            dagster_env=dagster_env or None,
+        )
+    except ImportError:
+        parser.error(
+            "Install the feed module and its dependencies before starting Croncierge."
+        )
+    except (ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
     with suppress(KeyboardInterrupt):
         if args.stdio:
             server.run(transport="stdio", show_banner=False)

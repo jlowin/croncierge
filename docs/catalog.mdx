@@ -78,6 +78,8 @@ Set up two PyPI feeds in Croncierge, one for FastMCP every ten minutes and one f
 
 Everyone following a feed shares its check interval. To keep a separate schedule for the same source, ask for another feed with a different interval.
 
+On a default server, [Dagster](/dagster#when-checks-run) checks both packages as soon as it can. It then checks FastMCP at ten-minute marks on the UTC clock and waits three days between checks of Dagster.
+
 ## Configure a feed
 
 If you’re building an MCP client, [subscribe before creating a feed](/subscriptions#catch-the-first-alert) that could alert on its first check.
@@ -144,7 +146,7 @@ If you’re building an MCP client, [subscribe before creating a feed](/subscrip
 
   ```bash
   uvx croncierge \
-    --feed pypi/requests \
+    --feed pypi/fastmcp \
     --feed github/astral-sh/uv \
     --feed npm/typescript \
     --feed status/github \

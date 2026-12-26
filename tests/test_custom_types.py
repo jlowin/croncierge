@@ -95,7 +95,7 @@ def factory(requests: asyncio.Queue[Poll]) -> FeedType[RepositorySettings]:
 async def connected(
     path: Path, factory: FeedType[RepositorySettings]
 ) -> AsyncGenerator[tuple[Client, Client]]:
-    server = create_server(path, feed_types=[factory], catalog=False)
+    server = create_server(path, feed_types=[factory], catalog=False, scheduler="local")
     async with (
         asyncio.timeout(5),
         Client(server, extensions=[EventsClientExtension()]) as first,

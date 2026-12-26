@@ -77,7 +77,9 @@ def check(kind, *, ai=None, url=URL, **config):
 async def test_mcp_discovery_preview_and_policy(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-enable-ai")
     server = create_server(
-        tmp_path / "web.db", feed_types=web_feed_types(origins=[ORIGIN])
+        tmp_path / "web.db",
+        feed_types=web_feed_types(origins=[ORIGIN]),
+        scheduler="local",
     )
     async with Client(server) as client:
         tools = {tool.name: tool.input_schema for tool in await client.list_tools()}
@@ -328,7 +330,9 @@ async def test_initial_match_survives_restart_and_cadence_change(tmp_path, upstr
     upstream.extend([b'{"ready":true}', b'{"ready":true}'])
     original = None
     for initial in (True, False):
-        server = create_server(path, feed_types=web_feed_types(origins=[ORIGIN]))
+        server = create_server(
+            path, feed_types=web_feed_types(origins=[ORIGIN]), scheduler="local"
+        )
         if initial:
             await server.create_feed(
                 "ready",
@@ -356,7 +360,9 @@ async def test_sqlite_restart_and_cadence_edit(tmp_path, upstream):
     path = tmp_path / "web.db"
 
     def open_server():
-        return create_server(path, feed_types=web_feed_types(origins=[ORIGIN]))
+        return create_server(
+            path, feed_types=web_feed_types(origins=[ORIGIN]), scheduler="local"
+        )
 
     server = open_server()
     upstream.extend([200, 503])
@@ -447,7 +453,7 @@ async def test_cli_web_origins_are_explicit_and_independent_of_catalog(
     ("args", "reason"),
     [
         (["--allow-feed-origin", URL], "without paths"),
-        (["--allow-feed-origin", ORIGIN, "--scheduler", "dagster"], "feed_sensor"),
+        (["--allow-feed-origin", ORIGIN, "--scheduler", "dagster"], "--dagster-url"),
     ],
 )
 def test_cli_rejects_unusable_configuration(args, reason, monkeypatch, capsys):
@@ -600,7 +606,9 @@ async def test_article_cursor_survives_restart_and_every_edit(tmp_path, upstream
     path = tmp_path / "articles.db"
 
     def open_server():
-        return create_server(path, feed_types=web_feed_types(origins=[ORIGIN]))
+        return create_server(
+            path, feed_types=web_feed_types(origins=[ORIGIN]), scheduler="local"
+        )
 
     upstream.extend(
         [

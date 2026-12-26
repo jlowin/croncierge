@@ -287,7 +287,7 @@ async def test_sensor_status_and_backoff_survive_pause_and_local_transfer(
         assert check.last_success_at == success.last_success_at
         await server.update_feed("saved", paused=False)
         assert await wait_due(store, "saved", time.time() + 7201) == "first"
-    local = Croncierge(path)
+    local = Croncierge(path, scheduler="local")
     async with Client(local), asyncio.timeout(3):
         while True:
             check = (await local.get_feed("saved")).check

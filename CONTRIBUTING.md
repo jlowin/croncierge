@@ -27,7 +27,13 @@ Both `dev docs` and `dev demo` accept `--no-open` to print the local URL without
 
 ## Contribute a feed
 
-Browse [the catalog](feeds/README.md). For a new public source, describe what counts as a change, what its upstream retains, and how often callers may check it. Keep upstream credentials and raw bodies out of event payloads. Use local fixtures to cover the first check, unchanged data, a new item, a retry and a restart. Check that the receiving client can distinguish the event from a topic message with the same name.
+If you have a source in mind, start with the [feed catalog](feeds/README.md) and the [wheel example](docs/feeds.mdx#write-a-feed). You can try your feed from a single Python file without editing the broker.
+
+1. Subclass `Feed`, declare the payload models in `event_models`, and implement `async def poll(self, cursor)`. Return a `Batch` with the new cursor and a stable key for each change. [Test the cursor](docs/feeds.mdx#test-a-feed) with local data, including the first read, a repeat, a change, a failed read, and a restart.
+2. Export `feeds` for a fixed source or [`feed_types`](docs/feeds.mdx#offer-a-configurable-type) for a configurable one. A `FeedType` pairs a Pydantic settings model with a factory. Croncierge generates an MCP creation tool for each type and a Dagster job for each active polling feed. Keep credentials and raw upstream responses out of event payloads.
+3. Run `uv run --locked croncierge --feed-module ./wheels.py` with your file. Check the tool and event schemas, then verify that an MCP subscriber receives the expected fields. See the [custom type tests](tests/test_custom_types.py) and [guide tests](tests/test_docs.py) for examples.
+
+Include a short guide with your contribution. Show how to enable the source, subscribe, and recognize a callback. Explain what counts as a change, how often the feed checks, and what a subscriber could miss during an outage. Mention credentials, rate limits, and costs where applicable.
 
 ## Implement a store
 

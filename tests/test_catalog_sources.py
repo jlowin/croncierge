@@ -413,7 +413,7 @@ async def test_catalog_check_reports_retry_and_recovers_without_emitting_baselin
         ],
     )
 
-    server = Croncierge(tmp_path / "catalog.db")
+    server = Croncierge(tmp_path / "catalog.db", scheduler="local")
     async with asyncio.timeout(5), Client(server) as host:
         await host.call_tool(
             "create_github_feed",

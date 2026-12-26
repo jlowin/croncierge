@@ -157,7 +157,7 @@ async def test_subscriber_receives_committed_event_after_caller_cancellation(
 
     store = BlockedStore(tmp_path / "broker.db")
     feeds = [Feed("handoff")] if operation == "publish" else []
-    server = Croncierge(store=store, feeds=feeds, catalog=False)
+    server = Croncierge(store=store, feeds=feeds, catalog=False, scheduler="local")
     timer = server._broker.timer
     log = server._broker.log
     timer_idle = asyncio.Event()

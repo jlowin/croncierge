@@ -142,7 +142,7 @@ async def test_threshold_baseline_null_magnitudes_and_revisions(
         "_client",
         lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(send)),
     )
-    server = Croncierge(tmp_path / "quakes.db")
+    server = Croncierge(tmp_path / "quakes.db", scheduler="local")
     await server.create_feed(
         "quakes", type="earthquake", config={"min_magnitude": threshold, "every": "1m"}
     )
@@ -167,7 +167,7 @@ async def test_status_service_is_fixed_and_scoped(tmp_path, monkeypatch):
         "_client",
         lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(send)),
     )
-    server = Croncierge(tmp_path / "status.db")
+    server = Croncierge(tmp_path / "status.db", scheduler="local")
     with pytest.raises(ValueError, match="incident feed schema"):
         await server.create_feed(
             "watch", type="incidents", config={"service": "https://example.org"}

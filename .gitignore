@@ -230,6 +230,10 @@ __marimo__/
 !.env.example
 *.db
 *.db-*
+*.dagster/
+*.db.*.lock
+*.db.lock
+*.db.wake
 *.webhooks/
 *.sqlite*
 *.pem

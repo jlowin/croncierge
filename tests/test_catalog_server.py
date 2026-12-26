@@ -136,7 +136,7 @@ async def test_installed_fastmcp_feed_exposes_typed_schema(tmp_path, monkeypatch
         return None
 
     monkeypatch.setattr(type(source), "poll", read)
-    server = create_server(tmp_path / "agenda.db", feeds=[source])
+    server = create_server(tmp_path / "agenda.db", feeds=[source], scheduler="local")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         [event] = await list_events(client)
         assert event.name == FEED_EVENT
@@ -159,7 +159,7 @@ async def test_dynamic_catalog_feed_can_be_paused_and_resumed(tmp_path, monkeypa
         return None
 
     monkeypatch.setattr(type(get_feed("fastmcp")), "poll", read)
-    server = create_server(tmp_path / "agenda.db")
+    server = create_server(tmp_path / "agenda.db", scheduler="local")
     async with Client(server) as client:
         await server.create_feed(
             "release-watch", type="catalog", config={"source": "fastmcp"}
@@ -249,7 +249,9 @@ async def test_enabled_catalog_sources_share_a_filtered_mcp_event(
         occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
         details={"version": "1.2.3"},
     )
-    server = create_server(tmp_path / "agenda.db", feeds=[source, status, fastmcp])
+    server = create_server(
+        tmp_path / "agenda.db", feeds=[source, status, fastmcp], scheduler="local"
+    )
     async with (
         serve(server.http_app()) as (url, _),
         asyncio.timeout(15),
@@ -356,9 +358,9 @@ def test_cli_accepts_repeated_feeds(tmp_path, monkeypatch):
     db = tmp_path / "agenda.db"
     launched = []
 
-    def capture(database, *, auth, webhooks, feeds, feed_types, catalog, scheduler):
-        assert not feed_types
-        assert scheduler == "local"
+    def capture(database, *, feeds, feed_origins, catalog, scheduler, **kwargs):
+        assert not feed_origins
+        assert scheduler == "embedded"
         launched.append((database, [source.name for source in feeds], catalog))
         return FastMCP("test")
 

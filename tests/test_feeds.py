@@ -89,7 +89,9 @@ async def test_one_poller_fans_out_to_two_clients_with_direct_messages(tmp_path)
     async def reviews(cursor: str | None) -> Batch | None:
         return await upstream.poll(cursor)
 
-    server = create_server(tmp_path / "agenda.db", feeds=[reviews], catalog=False)
+    server = create_server(
+        tmp_path / "agenda.db", feeds=[reviews], catalog=False, scheduler="local"
+    )
     async with (
         asyncio.timeout(10),
         client(server) as first,
@@ -146,7 +148,9 @@ async def test_baseline_cursor_survives_restart_and_none_keeps_it(tmp_path):
 
     path = tmp_path / "agenda.db"
     async with asyncio.timeout(10):
-        async with client(create_server(path, feeds=[reviews])) as first:
+        async with client(
+            create_server(path, feeds=[reviews], scheduler="local")
+        ) as first:
             assert await upstream.requests.get() is None
             initial = (await poll_events_mcp(first, FEED_EVENT, REVIEWS)).cursor
             upstream.reply(Batch(cursor="initial"))
@@ -170,7 +174,9 @@ async def test_baseline_cursor_survives_restart_and_none_keeps_it(tmp_path):
             ).events
             assert original.event_id
 
-        async with client(create_server(path, feeds=[reviews])) as restarted:
+        async with client(
+            create_server(path, feeds=[reviews], scheduler="local")
+        ) as restarted:
             assert await upstream.requests.get() == "processed"
             resumed = await poll_events_mcp(
                 restarted, FEED_EVENT, REVIEWS, cursor=initial
@@ -205,7 +211,9 @@ async def test_failed_batch_rolls_back_without_stalling_clock(tmp_path):
                 SELECT RAISE(ABORT, 'temporary event sink failure');
             END
         """)
-    server = create_server(store=store, feeds=[reviews], catalog=False)
+    server = create_server(
+        store=store, feeds=[reviews], catalog=False, scheduler="local"
+    )
     async with (
         asyncio.timeout(12),
         client(server) as host,
@@ -260,7 +268,7 @@ async def test_custom_feed_declares_payload_schema_and_delivers_by_type(tmp_path
     async def changes(cursor: str | None) -> Batch | None:
         return await upstream.poll(cursor)
 
-    server = create_server(tmp_path / "agenda.db", feeds=[changes])
+    server = create_server(tmp_path / "agenda.db", feeds=[changes], scheduler="local")
     async with (
         asyncio.timeout(10),
         client(server) as host,
@@ -314,7 +322,12 @@ async def test_declared_event_filters_by_type_and_kind(tmp_path):
     async with (
         asyncio.timeout(10),
         client(
-            create_server(tmp_path / "agenda.db", feeds=[changes], catalog=False)
+            create_server(
+                tmp_path / "agenda.db",
+                feeds=[changes],
+                catalog=False,
+                scheduler="local",
+            )
         ) as host,
     ):
         assert await upstream.requests.get() is None
@@ -372,7 +385,9 @@ async def test_malformed_item_does_not_advance_cursor_or_emit(
 
     async with (
         asyncio.timeout(10),
-        client(create_server(tmp_path / "agenda.db", feeds=[reviews])) as host,
+        client(
+            create_server(tmp_path / "agenda.db", feeds=[reviews], scheduler="local")
+        ) as host,
     ):
         assert await upstream.requests.get() is None
         cursor = (await poll_events_mcp(host, FEED_EVENT, REVIEWS)).cursor
@@ -406,7 +421,9 @@ async def test_feed_names_do_not_register_additional_mcp_events(tmp_path):
         feed(name, every=60, model=Change)(no_change)
         for name in ("schedule.fired", "message.published")
     ]
-    async with client(create_server(tmp_path / "agenda.db", feeds=sources)) as host:
+    async with client(
+        create_server(tmp_path / "agenda.db", feeds=sources, scheduler="local")
+    ) as host:
         assert [event.name for event in await list_events(host)] == [FEED_EVENT]
         for source in sources:
             response = await host.call_tool("get_feed", {"name": source.name})
@@ -433,7 +450,7 @@ async def test_class_feed_instances_expose_shared_event_schemas(tmp_path):
     slow = Repository("slow-repo", every=60)
 
     async with client(
-        create_server(tmp_path / "agenda.db", feeds=[fast, slow])
+        create_server(tmp_path / "agenda.db", feeds=[fast, slow], scheduler="local")
     ) as host:
         assert (fast.every, slow.every) == (5, 60)
         for source in (fast, slow):
@@ -451,7 +468,9 @@ def test_server_rejects_duplicate_source_names(tmp_path):
     first = feed("reviews", every=0.05)(no_change)
     duplicate = feed("reviews", every=1)(no_change)
     with pytest.raises(ValueError):
-        create_server(tmp_path / "agenda.db", feeds=[first, duplicate])
+        create_server(
+            tmp_path / "agenda.db", feeds=[first, duplicate], scheduler="local"
+        )
 
 
 async def test_adding_a_producer_while_serving_starts_its_poll_loop(tmp_path):
@@ -461,7 +480,7 @@ async def test_adding_a_producer_while_serving_starts_its_poll_loop(tmp_path):
     async def reviews(cursor: str | None) -> Batch | None:
         return await upstream.poll(cursor)
 
-    server = Croncierge(tmp_path / "broker.db", catalog=False)
+    server = Croncierge(tmp_path / "broker.db", catalog=False, scheduler="local")
     async with client(server) as host, asyncio.timeout(10):
         start = await poll_events_mcp(host, FEED_EVENT, REVIEWS)
         assert (await host.call_tool("list_feeds", {})).data == []
@@ -501,9 +520,9 @@ async def test_aggregate_rejects_source_objects_from_outside_its_server(
     attach_to_other_server,
 ):
     source = Feed("source")
-    server = Croncierge(tmp_path / "broker.db")
+    server = Croncierge(tmp_path / "broker.db", scheduler="local")
     if attach_to_other_server:
-        other = Croncierge(tmp_path / "other.db", feeds=[source])
+        other = Croncierge(tmp_path / "other.db", feeds=[source], scheduler="local")
         assert (await other.get_feed("source")).name == "source"
     # An equal name on this server must not silently bind the foreign object.
     local = server.add_feed(Feed("source"))
@@ -517,7 +536,7 @@ async def test_operator_installed_producer_cannot_be_deleted_over_python_or_mcp(
     tmp_path,
 ):
     reviews = feed("reviews", every=60)(no_change)
-    server = Croncierge(tmp_path / "broker.db", feeds=[reviews])
+    server = Croncierge(tmp_path / "broker.db", feeds=[reviews], scheduler="local")
     async with client(server) as host:
         with pytest.raises(ValueError, match="Pause this feed"):
             await reviews.delete()

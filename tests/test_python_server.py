@@ -300,7 +300,7 @@ async def test_publishable_python_producer_delivers_messages_and_named_events(tm
     rollouts = Rollouts(
         "rollouts", events={"rollout.completed": Rollout}, publishable=True
     )
-    server = Croncierge(tmp_path / "broker.db", feeds=[rollouts])
+    server = Croncierge(tmp_path / "broker.db", feeds=[rollouts], scheduler="local")
     filters = {"feeds": ["rollouts"]}
     async with (
         Client(server, extensions=[EventsClientExtension()]) as client,
@@ -345,7 +345,7 @@ async def test_publishable_python_producer_delivers_messages_and_named_events(tm
 
 async def test_publishing_is_disabled_by_default_for_python_producer(tmp_path):
     rollouts = Rollouts("rollouts", events={"rollout.completed": Rollout})
-    server = Croncierge(tmp_path / "broker.db", feeds=[rollouts])
+    server = Croncierge(tmp_path / "broker.db", feeds=[rollouts], scheduler="local")
     async with Client(server) as client:
         assert not (await rollouts.get()).publishable
         with pytest.raises(ValueError, match="publish|active"):
@@ -453,11 +453,15 @@ async def test_reopened_feed_respects_current_publish_policy(
                 FeedType("pipeline", RolloutConfig, build_rollouts, publishable=True)
             ],
             catalog=False,
+            scheduler="local",
         )
         await initial.create_feed("rollouts", "pipeline", {"repository": "org/repo"})
     else:
         initial = Croncierge(
-            path, feeds=[Rollouts("rollouts", publishable=True)], catalog=False
+            path,
+            feeds=[Rollouts("rollouts", publishable=True)],
+            catalog=False,
+            scheduler="local",
         )
     async with Client(initial):
         kept = await initial.publish("rollouts", "before reopening")
@@ -471,6 +475,7 @@ async def test_reopened_feed_respects_current_publish_policy(
                 )
             ],
             catalog=False,
+            scheduler="local",
         )
     elif change == "custom-factory-rejects-config":
         reopened = Croncierge(
@@ -484,15 +489,19 @@ async def test_reopened_feed_respects_current_publish_policy(
                 )
             ],
             catalog=False,
+            scheduler="local",
         )
     elif change == "custom-disabled":
         reopened = Croncierge(
             path,
             feed_types=[FeedType("pipeline", RolloutConfig, build_rollouts)],
             catalog=False,
+            scheduler="local",
         )
     elif change == "attached-disabled":
-        reopened = Croncierge(path, feeds=[Rollouts("rollouts")], catalog=False)
+        reopened = Croncierge(
+            path, feeds=[Rollouts("rollouts")], catalog=False, scheduler="local"
+        )
     else:
         reopened = Croncierge(path, catalog=False)
 

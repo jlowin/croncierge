@@ -1,15 +1,17 @@
-"""Feed settings, producer checkpoints and one ordered event log in SQLite."""
+"""Feed settings, producer checkpoints and one ordered event log for SQLite and PostgreSQL."""
 
 from __future__ import annotations
 
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Mapping
-from contextlib import closing
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from typing import Any, Protocol
 from uuid import uuid4
 
 from fastmcp_events.extension import Event
@@ -27,6 +29,14 @@ from .store import SQLiteFile
 logger = logging.getLogger(__name__)
 
 
+class Transaction(Protocol):
+    """Shared DB-API subset. Question marks in SQL are bind parameters only."""
+
+    def execute(self, query: str, params: tuple = (), /) -> Any: ...
+    def executemany(self, query: str, params: Iterable[tuple], /) -> object: ...
+    def rollback(self) -> None: ...
+
+
 def _parse(name: str, identity: str, body: str) -> Definition:
     try:
         feed = Definition.model_validate_json(body)
@@ -37,17 +47,15 @@ def _parse(name: str, identity: str, body: str) -> Definition:
     return feed
 
 
-def _lookup(
-    db: sqlite3.Connection, name: str, expected_id: str | None = None
-) -> Definition:
+def _lookup(db: Transaction, name: str, expected_id: str | None = None) -> Definition:
     row = db.execute(
         "SELECT id,body FROM feeds WHERE name=? AND state!='invalid'", (name,)
     ).fetchone()
     if row is None:
         alias = db.execute(
             "SELECT name FROM feeds WHERE state!='invalid' AND "
-            "(catalog=? OR instr(catalog, ? || ':')=1) ORDER BY name LIMIT 1",
-            (name, name),
+            "(catalog=? OR substr(catalog,1,?)=?) ORDER BY name LIMIT 1",
+            (name, len(name) + 1, name + ":"),
         ).fetchone()
         if alias:
             raise ValueError(
@@ -61,7 +69,7 @@ def _lookup(
     return _parse(name, *row)
 
 
-def _save(db: sqlite3.Connection, feed: Definition, *, new: bool = False) -> None:
+def _save(db: Transaction, feed: Definition, *, new: bool = False) -> None:
     deadline = (
         feed.clock.next_at.timestamp() if feed.clock and not feed.paused else None
     )
@@ -76,33 +84,34 @@ def _save(db: sqlite3.Connection, feed: Definition, *, new: bool = False) -> Non
         if seconds != source.default_seconds:
             catalog += f":{float(seconds)}"
     fields = (feed.id, feed.model_dump_json(), state, deadline, ttl, catalog, feed.name)
-    try:
-        if new:
-            db.execute(
-                "INSERT INTO feeds(id,body,state,deadline,ttl,catalog,name) VALUES(?,?,?,?,?,?,?)",
-                fields,
+    # Writers are serialized on both backends. Check catalog collisions before
+    # updating, since an integrity error aborts the transaction on PostgreSQL.
+    if catalog is not None:
+        existing = db.execute(
+            "SELECT name FROM feeds WHERE catalog=?", (catalog,)
+        ).fetchone()
+        if existing and (new or existing[0] != feed.name):
+            raise ValueError(
+                f"Catalog source {catalog.partition(':')[0]!r} already has a feed named "
+                f"{existing[0]!r}. Call get_feed for its subscription."
             )
-        else:
-            db.execute(
-                "UPDATE feeds SET id=?,body=?,state=?,deadline=?,ttl=?,catalog=? WHERE name=?",
-                fields,
+    if new:
+        if not db.execute(
+            "INSERT INTO feeds(id,body,state,deadline,ttl,catalog,name) "
+            "VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+            fields,
+        ).rowcount:
+            raise ValueError(
+                f"Feed {feed.name!r} already exists. Call get_feed or choose a different name."
             )
-    except sqlite3.IntegrityError:
-        if catalog is not None:
-            existing = db.execute(
-                "SELECT name FROM feeds WHERE catalog=?", (catalog,)
-            ).fetchone()
-            if existing:
-                raise ValueError(
-                    f"Catalog source {catalog.partition(':')[0]!r} already has a feed named "
-                    f"{existing[0]!r}. Call get_feed for its subscription."
-                ) from None
-        raise ValueError(
-            f"Feed {feed.name!r} already exists. Call get_feed or choose a different name."
-        ) from None
+    else:
+        db.execute(
+            "UPDATE feeds SET id=?,body=?,state=?,deadline=?,ttl=?,catalog=? WHERE name=?",
+            fields,
+        )
 
 
-def _set_sources(db: sqlite3.Connection, feed: Definition) -> None:
+def _set_sources(db: Transaction, feed: Definition) -> None:
     db.execute("DELETE FROM routes WHERE target=?", (feed.name,))
     for source in feed.sources:
         _lookup(db, source)
@@ -120,9 +129,7 @@ def _set_sources(db: sqlite3.Connection, feed: Definition) -> None:
         raise ValueError("Aggregate feeds cannot form a cycle.")
 
 
-def _append(
-    db: sqlite3.Connection, item: StoredEvent, *, forwarded: bool = False
-) -> None:
+def _append(db: Transaction, item: StoredEvent, *, forwarded: bool = False) -> None:
     """Record each destination once. Every copy has its own expiry and identity."""
     if db.execute(
         "SELECT 1 FROM entries WHERE event_id=?", (item.event_id,)
@@ -133,7 +140,7 @@ def _append(
     targets = db.execute(
         """
         WITH RECURSIVE receivers(name) AS (
-            VALUES(?)
+            VALUES(CAST(? AS TEXT))
             UNION
             SELECT target FROM routes JOIN receivers ON source=receivers.name
             JOIN feeds ON feeds.name=target WHERE state='active'
@@ -159,12 +166,12 @@ def _append(
                 event.event_id,
                 stamp + ttl if ttl is not None else None,
                 event.model_dump_json(),
-                forwarded,
+                int(forwarded),
             ),
         )
 
 
-def _legacy_schedule(db: sqlite3.Connection, schedule: Schedule) -> Definition:
+def _legacy_schedule(db: Transaction, schedule: Schedule) -> Definition:
     """Preserve resolved times, including a snooze, without re-parsing relative rules."""
     name = schedule.name
     try:
@@ -192,23 +199,18 @@ def _legacy_schedule(db: sqlite3.Connection, schedule: Schedule) -> Definition:
     )
 
 
-class SQLiteStore(SQLiteFile):
-    """A single running server with concurrent transactional readers and writers."""
-
-    _schema = """
-        CREATE TABLE IF NOT EXISTS broker (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL);
-        INSERT OR IGNORE INTO broker VALUES(1, lower(hex(randomblob(12))));
+_SCHEMA = """
         CREATE TABLE IF NOT EXISTS feeds (
             name TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
-            state TEXT NOT NULL, deadline REAL, ttl REAL, catalog TEXT UNIQUE,
+            state TEXT NOT NULL, deadline DOUBLE PRECISION, ttl DOUBLE PRECISION, catalog TEXT UNIQUE,
             position TEXT
         );
         CREATE INDEX IF NOT EXISTS feed_due ON feeds(deadline) WHERE deadline IS NOT NULL;
         CREATE INDEX IF NOT EXISTS feed_complete ON feeds(state) WHERE state='complete';
         CREATE TABLE IF NOT EXISTS feed_polls (
             id TEXT PRIMARY KEY REFERENCES feeds(id) ON DELETE CASCADE,
-            revision INTEGER, cadence REAL NOT NULL, checked REAL, success REAL,
-            retry_after REAL NOT NULL DEFAULT 0
+            revision INTEGER, cadence DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION, success DOUBLE PRECISION,
+            retry_after DOUBLE PRECISION NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS declared_clocks (
             name TEXT PRIMARY KEY REFERENCES feeds(name) ON DELETE CASCADE
@@ -219,31 +221,34 @@ class SQLiteStore(SQLiteFile):
         );
         CREATE INDEX IF NOT EXISTS routes_target ON routes(target);
         CREATE TABLE IF NOT EXISTS entries (
-            seq INTEGER PRIMARY KEY AUTOINCREMENT, feed TEXT NOT NULL REFERENCES feeds(name) ON DELETE CASCADE,
-            event_id TEXT UNIQUE NOT NULL, expires REAL, body TEXT NOT NULL, forwarded INTEGER NOT NULL
+            seq {sequence}, feed TEXT NOT NULL REFERENCES feeds(name) ON DELETE CASCADE,
+            event_id TEXT UNIQUE NOT NULL, expires DOUBLE PRECISION, body TEXT NOT NULL, forwarded INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS feed_history ON entries(feed,seq);
         CREATE INDEX IF NOT EXISTS feed_expiry ON entries(expires) WHERE expires IS NOT NULL;
     """
 
-    def __init__(self, path: str | Path, *, existing: bool = False):
-        if existing:
-            # A sensor must never create a database or migrate an unrelated file.
-            self.path = Path(path).expanduser().resolve()
-            try:
-                with closing(
-                    sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
-                ) as db:
-                    db.execute("SELECT revision FROM feed_polls LIMIT 0")
-                    (self.epoch,) = db.execute("SELECT epoch FROM broker").fetchone()
-            except (sqlite3.Error, TypeError, ValueError):
-                raise ValueError(
-                    "Start Croncierge first and check CRONCIERGE_DB."
-                ) from None
-            return
-        super().__init__(path)
-        with self._transaction() as db:
-            (self.epoch,) = db.execute("SELECT epoch FROM broker").fetchone()
+
+class SQLStore(ABC):
+    """Common single-operator broker. Reads use a snapshot, writes serialize."""
+
+    epoch: str
+    _head_query: str
+
+    @abstractmethod
+    def _transaction(
+        self, *, write: bool = False
+    ) -> AbstractContextManager[Transaction]: ...
+
+    @abstractmethod
+    def own_timer(self, *, suffix: str = ".lock") -> AbstractContextManager[None]: ...
+
+    def _legacy_tables(self, db: Transaction) -> set[str]:
+        return set()
+
+    def _head(self, db: Transaction) -> int:
+        row = db.execute(self._head_query).fetchone()
+        return row[0] if row else 0
 
     def install(
         self,
@@ -255,12 +260,7 @@ class SQLiteStore(SQLiteFile):
         with self._transaction(write=True) as db:
             for name, identity in expected_sources or ():
                 _lookup(db, name, identity)
-            tables = {
-                row[0]
-                for row in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
-            }
+            tables = self._legacy_tables(db)
             new_routes = []
             for feed in definitions:
                 old = db.execute(
@@ -315,7 +315,7 @@ class SQLiteStore(SQLiteFile):
             # Keep completion even after the last event expires. Otherwise the
             # same Python declaration schedules a new alarm on every restart.
             db.executemany(
-                "INSERT OR IGNORE INTO declared_clocks(name) VALUES(?)",
+                "INSERT INTO declared_clocks(name) VALUES(?) ON CONFLICT DO NOTHING",
                 ((f.name,) for f in definitions if f.type == "clock"),
             )
             # All sources exist before connecting them, in any insertion order.
@@ -385,7 +385,7 @@ class SQLiteStore(SQLiteFile):
         with self._transaction(write=True) as db:
             return (
                 db.execute(
-                    "DELETE FROM feeds WHERE name=? AND (? IS NULL OR id=?)",
+                    "DELETE FROM feeds WHERE name=? AND (CAST(? AS TEXT) IS NULL OR id=?)",
                     (name, expected_id, expected_id),
                 ).rowcount
                 == 1
@@ -434,7 +434,7 @@ class SQLiteStore(SQLiteFile):
             (deadline,) = db.execute("""SELECT MIN(due) FROM (
                 SELECT MIN(deadline) AS due FROM feeds WHERE deadline IS NOT NULL
                 UNION ALL SELECT MIN(expires) FROM entries WHERE expires IS NOT NULL
-            )""").fetchone()
+            ) AS deadlines""").fetchone()
         return count, datetime.fromtimestamp(
             deadline, UTC
         ) if deadline is not None else None
@@ -476,13 +476,53 @@ class SQLiteStore(SQLiteFile):
                 ((feed.revision, every, feed.id) for feed, every in active),
             )
 
+    def registered_polls(
+        self, *, pending: bool = False
+    ) -> list[tuple[Definition, float]]:
+        """Snapshot enabled checks. Only their identities and timing leave the store."""
+        with self._transaction() as db:
+            rows = db.execute(
+                """SELECT name,id,body,revision,cadence FROM feeds JOIN feed_polls USING(id)
+                   WHERE state='active' AND revision IS NOT NULL"""
+                + (" AND checked IS NULL" if pending else "")
+                + " ORDER BY id"
+            )
+            active = []
+            for name, identity, body, revision, every in rows:
+                try:
+                    feed = _parse(name, identity, body)
+                except ValueError:
+                    logger.error("Ignoring unreadable poll source %s", name)
+                    continue
+                if feed.revision == revision:
+                    active.append((feed, every))
+            return active
+
+    def poll_target(
+        self, identity: str, revision: int, every: float
+    ) -> tuple[Definition, str | None, float | None, float] | None:
+        """Fence outdated Dagster definitions before doing any upstream I/O."""
+        with self._transaction() as db:
+            row = db.execute(
+                """SELECT name,body,position,checked,retry_after
+                   FROM feeds JOIN feed_polls USING(id)
+                   WHERE id=? AND state='active' AND revision=? AND cadence=?""",
+                (identity, revision, every),
+            ).fetchone()
+        if row is None:
+            return None
+        feed = _parse(row[0], identity, row[1])
+        if feed.revision != revision:
+            return None
+        return feed, row[2], row[3], row[4]
+
     def due_polls(self, now: float, limit: int) -> list[tuple[Definition, str | None]]:
         with self._transaction() as db:
             rows = db.execute(
                 """SELECT name,id,body,position,revision FROM feeds JOIN feed_polls USING(id)
                    WHERE state='active' AND revision IS NOT NULL AND retry_after<=?
                    AND (checked IS NULL OR checked+cadence<=?)
-                   ORDER BY checked+cadence,id""",
+                   ORDER BY checked+cadence NULLS FIRST,id""",
                 (now, now),
             )
             due = []
@@ -510,10 +550,16 @@ class SQLiteStore(SQLiteFile):
     def poll_status(self, feed: Definition) -> FeedCheck | None:
         with self._transaction() as db:
             row = db.execute(
-                "SELECT checked,success FROM feed_polls WHERE id=?",
+                "SELECT checked,success,body FROM feed_polls JOIN feeds USING(id) WHERE id=?",
                 (feed.id,),
             ).fetchone()
         if row is None or row[0] is None:
+            return None
+        # An edit receipt is prepared before the new definition commits.
+        if (
+            _parse(feed.name, feed.id, row[2]).checkpoint_config
+            != feed.checkpoint_config
+        ):
             return None
         return FeedCheck(
             status="ok" if row[0] == row[1] else "retrying",
@@ -630,7 +676,7 @@ class SQLiteStore(SQLiteFile):
 
     def head(self) -> str:
         with self._transaction() as db:
-            return f"{self.epoch}:{_head(db)}"
+            return f"{self.epoch}:{self._head(db)}"
 
     def read(self, cursor: str, *, count: int, now: datetime) -> LogRead:
         """Use the insertion sequence even when the last entry has expired."""
@@ -638,7 +684,7 @@ class SQLiteStore(SQLiteFile):
         truncated = epoch != self.epoch or not _valid_number(value)
         start = 0 if truncated else int(value)
         with self._transaction() as db:
-            end = _head(db)
+            end = self._head(db)
             if start > end:
                 start, truncated = end, True
             rows = db.execute(
@@ -676,9 +722,39 @@ class SQLiteStore(SQLiteFile):
         )
 
 
-def _head(db: sqlite3.Connection) -> int:
-    row = db.execute("SELECT seq FROM sqlite_sequence WHERE name='entries'").fetchone()
-    return row[0] if row else 0
+class SQLiteStore(SQLiteFile, SQLStore):
+    """A single running server with concurrent transactional readers and writers."""
+
+    _head_query = "SELECT seq FROM sqlite_sequence WHERE name='entries'"
+    _schema = """
+        CREATE TABLE IF NOT EXISTS broker (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL);
+        INSERT OR IGNORE INTO broker VALUES(1, lower(hex(randomblob(12))));
+    """ + _SCHEMA.format(sequence="INTEGER PRIMARY KEY AUTOINCREMENT")
+
+    def __init__(self, path: str | Path, *, existing: bool = False):
+        if existing:
+            # A sensor must never create a database or migrate an unrelated file.
+            self.path = Path(path).expanduser().resolve()
+            try:
+                with closing(
+                    sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
+                ) as db:
+                    db.execute("SELECT revision FROM feed_polls LIMIT 0")
+                    (self.epoch,) = db.execute("SELECT epoch FROM broker").fetchone()
+            except (sqlite3.Error, TypeError, ValueError):
+                raise ValueError(
+                    "Start Croncierge first and check CRONCIERGE_DB."
+                ) from None
+            return
+        super().__init__(path)
+        with self._transaction() as db:
+            (self.epoch,) = db.execute("SELECT epoch FROM broker").fetchone()
+
+    def _legacy_tables(self, db: Transaction) -> set[str]:
+        return {
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
 
 
 def _valid_number(value: str) -> bool:

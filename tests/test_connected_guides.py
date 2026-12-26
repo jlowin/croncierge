@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import runpy
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -168,15 +167,7 @@ async def test_connected_guide_through_mcp(
     script = tmp_path / filename
     script.write_text(dict(blocks(DOCS / page, "python"))[filename], encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    launched = []
-
-    def capture(server, **options):
-        assert options == {"transport": "http", "host": "127.0.0.1", "port": 8765}
-        launched.append(server)
-
-    monkeypatch.setattr(Croncierge, "run", capture)
-    runpy.run_path(str(script), run_name="__main__")
-    [server] = launched
+    server = Croncierge(tmp_path / "guide.db", feed_module=script, scheduler="local")
 
     normal_producer = Broker.producer
 

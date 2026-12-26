@@ -55,7 +55,6 @@ import json
 import os
 from pathlib import Path
 
-from croncierge import Croncierge
 from croncierge.markets import ProductPrice, price_feed_type
 
 catalog = Path(os.environ["PRODUCT_PRICES"])
@@ -68,12 +67,15 @@ async def read_price(product: str) -> ProductPrice:
 
 
 feed_types = [price_feed_type(read_price)]
-
-if __name__ == "__main__":
-    server = Croncierge("prices.db", feed_types=feed_types)
-    server.run(transport="http", host="127.0.0.1", port=8765)
 ```
 
-From the directory containing the script, run `uv run --no-project --with croncierge python price_server.py`. Subscribe to `item-price`, then create the example feed. The starting price of `50` produces no alert. After the [first successful check](/catalog#check-a-feed), change the file’s price to `49`. The next check sends `price.below`.
+From the directory containing the file, start Croncierge and pass the file path to the embedded Dagster workers.
 
-A missing product or currency mismatch fails the check and preserves the previous price comparison. For [Dagster polling](/dagster#connect-data-sources), give the sensor access to the same file.
+```bash
+uvx croncierge --db prices.db \
+  --feed-module ./price_server.py --feed-env PRODUCT_PRICES
+```
+
+Subscribe to `item-price`, then create the example feed. The starting price of `50` produces no alert. After the [first successful check](/catalog#check-a-feed), change the file’s price to `49`. The next check sends `price.below`.
+
+A missing product or currency mismatch fails the check and preserves the previous price comparison. If you [run Dagster separately](/dagster#connect-data-sources), give workers access to the file and set `PRODUCT_PRICES` there instead of using `--feed-env`.

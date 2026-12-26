@@ -3,7 +3,7 @@ title: "Self-hosting"
 description: "Run a shared server with persistent feeds, events and optional authentication."
 ---
 
-The smallest installation is one long-running Croncierge process and one SQLite file. Use HTTP when a caller might exit before the callback. The server owns the timer, so it needs to be running when the deadline arrives.
+To get started, run one Croncierge server with SQLite. Use HTTP when a caller might exit before the callback. The server owns the timer, so it needs to be running when the deadline arrives.
 
 ## Start a server
 
@@ -15,19 +15,19 @@ uvx croncierge
 
 The default Streamable HTTP endpoint is `http://127.0.0.1:8765/mcp`.
 
-Run `uvx croncierge feeds` to see [external feed examples](/catalog) and supported status pages. Pass `--feed` once per source at startup, for example `--feed pypi/requests --feed status/github`. These feeds use the source’s default interval.
+Run `uvx croncierge feeds` to see [external feed examples](/catalog) and supported status pages. Pass `--feed` once per source at startup, for example `--feed pypi/fastmcp --feed status/github`. These feeds use the source’s default interval.
 
 On a fresh server with no startup feeds, checks begin when a client creates a feed. Clients can choose public packages, repositories, and [check intervals](/catalog#change-the-interval). Add `--no-catalog` to disable all six built-in external feed types for clients, including [US rain forecasts](/catalog/rain). Sources selected with `--feed` still run.
 
 To allow [article feeds](/catalog/articles) and [web checks](/catalog/web#allow-a-site), pass `--allow-feed-origin` for each public HTTPS origin you trust clients to check. This option works independently of `--no-catalog`.
 
-Croncierge runs periodic checks in the server by default (`--scheduler local`). If you already run Dagster on this machine, you can [move those checks to a sensor](/dagster).
+On macOS and Linux, Croncierge starts [embedded Dagster](/dagster) for the first active polling feed and stops it when you pause or remove the last one. You can also [use an existing Dagster deployment](/dagster#use-your-own-dagster-deployment). Clocks, topic messages, inboxes, upstream MCP subscriptions, and event delivery run directly in Croncierge.
 
 If a host can see the tools but never responds to an alarm, check that it also supports [MCP Events](/subscriptions) and has opened a matching subscription.
 
 ## Keep your data
 
-The default database is `~/.croncierge/schedules.db`. Choose another location with `--db`. Croncierge creates the parent directory and database if needed. Keep the whole directory on a persistent volume so SQLite can manage its journal files.
+The default database is `~/.croncierge/schedules.db`. Choose another location with `--db`. Croncierge creates the parent directory and database if needed. Keep the whole directory on a persistent volume so SQLite can manage its journal files. Embedded Dagster keeps its run history alongside the database, in `schedules.db.dagster/` for the default path.
 
 ```bash
 uvx croncierge --db ./data/releases.db --port 8765

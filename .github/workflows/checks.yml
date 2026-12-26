@@ -37,5 +37,50 @@ jobs:
         run: uv run --locked ty check
       - name: Test with Chrome and branch coverage
         run: uv run --locked --group browser pytest -q --cov=src --cov-branch --cov-report=term-missing
-      - name: Exercise the optional Dagster sensor
-        run: uv run --locked --isolated --with dagster==1.13.35 pytest -q tests/test_dagster.py tests/test_weather.py
+
+  dagster:
+    name: Embedded Dagster
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CRONCIERGE_TEST_DAGSTER: "1"
+      DAGSTER_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - name: Run real sensors, schedules and MCP subscribers
+        run: uv run --locked pytest -q tests/test_scheduled_run.py
+
+  postgres:
+    name: PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: croncierge
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: croncierge_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U croncierge -d croncierge_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - name: Check shared storage and worker notifications
+        env:
+          CRONCIERGE_TEST_POSTGRES: postgresql://croncierge:postgres@localhost:${{ job.services.postgres.ports[5432] }}/croncierge_test
+        run: uv run --locked --extra postgres pytest -q tests/test_postgres.py

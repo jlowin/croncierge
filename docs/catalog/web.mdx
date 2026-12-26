@@ -122,28 +122,12 @@ The client’s [MCP tool list](/reference/tools#more-feed-tools) shows the check
 
 ## Check approved websites with Dagster
 
-The CLI rejects `--allow-feed-origin` with `--scheduler dagster`. In Python, share one set of approved origins between the server and the [Dagster sensor](/dagster). Save these two files in the same directory.
+With the default [embedded Dagster](/dagster) setup, the flags above are all you need.
 
-```python web_server.py
-from croncierge import Croncierge
-from croncierge.web_feeds import web_feed_types
+If you [run Dagster separately](/dagster#use-your-own-dagster-deployment), also set `CRONCIERGE_FEED_ORIGINS` in the worker environment. Use the same origins, separated by commas without spaces.
 
-types = web_feed_types(
-    origins=["https://www.githubstatus.com", "https://status.twilio.com"]
-)
-
-if __name__ == "__main__":
-    server = Croncierge("web.db", scheduler="dagster", feed_types=types)
-    server.run(transport="http", host="127.0.0.1", port=8765)
+```bash
+export CRONCIERGE_FEED_ORIGINS=https://www.githubstatus.com,https://status.twilio.com
 ```
 
-```python web_checks.py
-from dagster import Definitions
-
-from croncierge.dagster import feed_sensor
-from web_server import types
-
-defs = Definitions(sensors=[feed_sensor(feed_types=types)])
-```
-
-Stop any server on port `8765` and run `uv run --no-project --with croncierge python web_server.py` from that directory. Open a second terminal there and use the [Dagster startup command](/dagster#try-it-locally) with `CRONCIERGE_DB="$PWD/web.db"` and `-m web_checks`. Create the feeds on this server using the examples above.
+To check the setup, create the [GitHub status feed](#check-an-http-status) and look for a successful [first check](/catalog#check-a-feed).

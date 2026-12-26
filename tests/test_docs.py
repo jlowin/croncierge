@@ -318,7 +318,8 @@ async def test_docs_catalog_family_examples_work_through_mcp(
     monkeypatch.setattr(Broker, "producer", fast_producer)
     async with (
         Client(
-            create_server(tmp_path / "catalog.db"), extensions=[EventsClientExtension()]
+            create_server(tmp_path / "catalog.db", scheduler="local"),
+            extensions=[EventsClientExtension()],
         ) as client,
         asyncio.timeout(10),
         AsyncExitStack() as stack,
@@ -406,7 +407,8 @@ async def test_rain_guide_alerts_when_tomorrows_forecast_crosses_threshold(
     monkeypatch.setattr(Broker, "producer", fast_producer)
     async with (
         Client(
-            create_server(tmp_path / "rain.db"), extensions=[EventsClientExtension()]
+            create_server(tmp_path / "rain.db", scheduler="local"),
+            extensions=[EventsClientExtension()],
         ) as client,
         asyncio.timeout(10),
         AsyncExitStack() as stack,
@@ -651,7 +653,10 @@ async def test_wheels_guide_emits_a_new_build_after_its_baseline(tmp_path, monke
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "existing-1.0-py3-none-any.whl").write_bytes(b"existing")
-    server = example(tmp_path, "feeds.mdx", "wheels.py")["server"]
+    [feed] = example(tmp_path, "feeds.mdx", "wheels.py")["feeds"]
+    server = create_server(
+        tmp_path / "wheels.db", feeds=[replace(feed, every=0.05)], scheduler="local"
+    )
     book = SQLiteStore(tmp_path / "wheels.db")
 
     async with (
@@ -744,7 +749,10 @@ async def test_configurable_wheels_type_from_guide(tmp_path, monkeypatch):
     ]
     script = tmp_path / "configurable_wheels.py"
     script.write_text(source, encoding="utf-8")
-    server = runpy.run_path(str(script), init_globals=scope)["server"]
+    feed_types = runpy.run_path(str(script), init_globals=scope)["feed_types"]
+    server = create_server(
+        tmp_path / "checks.db", feed_types=feed_types, scheduler="local"
+    )
     async with Client(server) as client:
         tools = {t.name: t for t in await client.list_tools()}
         schema = tools["create_wheels_feed"].input_schema

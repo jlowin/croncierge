@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import aclosing, asynccontextmanager
+from contextlib import aclosing, asynccontextmanager, nullcontext
 from copy import copy
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -14,13 +14,19 @@ from typing import TYPE_CHECKING, Any
 from fastmcp import FastMCP
 from fastmcp_events import subscribe_events
 
+from ._deployment import DeploymentSync
+from ._embedded import EmbeddedDagster
+from ._location import DagsterDeployment
 from ._polls import watch_polls
+from ._producers import WORKER_REQUIRED
+from ._registrations import Registration
 from .definitions import BUILTINS, PUBLIC_TYPES, Definition, FeedType, Producer
 from .events import FeedEvent, FeedEvents, event_schema, producer_event
 from .feeds import Feed, FeedCheck, MCPFeed, ProjectionError
 from .log import BrokerLog
+from .postgres import PostgresStore
 from .runtime import Timer, commit
-from .sqlite import SQLiteStore
+from .sqlite import SQLiteStore, SQLStore
 from .storage import Store
 from .weather import rain
 from .webhooks import AllowedWebhooks
@@ -40,15 +46,34 @@ class Broker:
         *,
         feed_types: Sequence[FeedType[Any]],
         catalog: bool,
-        scheduler: str = "local",
+        scheduler: str | DagsterDeployment,
+        dagster_env: dict[str, str] | None,
+        inline_types: set[str],
     ):
+        self.inline_types = inline_types
+        self.embedded = None
+        self.deployment: DeploymentSync | None = None
+        self._destination = None
         self.polls = None
-        if scheduler == "dagster":
-            if not isinstance(store, SQLiteStore):
-                raise ValueError("Dagster scheduling requires SQLiteStore.")
+        self.registrations: dict[str, Registration] = {}
+        if scheduler not in ("local", "embedded", "dagster") and not isinstance(
+            scheduler, DagsterDeployment
+        ):
+            raise ValueError("Choose embedded, dagster or local scheduling.")
+        if scheduler != "local":
+            if not isinstance(store, SQLStore):
+                raise ValueError(
+                    "Dagster scheduling requires SQLiteStore or PostgresStore."
+                )
             self.polls = store
-        elif scheduler != "local":
-            raise ValueError("Choose local or dagster scheduling.")
+        if scheduler == "embedded":
+            if not isinstance(store, SQLiteStore):
+                raise ValueError("Embedded Dagster requires SQLiteStore.")
+            self.embedded = EmbeddedDagster(store.path, env=dagster_env)
+        elif isinstance(scheduler, DagsterDeployment):
+            if scheduler.plus and not isinstance(store, PostgresStore):
+                raise ValueError("Dagster+ requires shared PostgreSQL storage.")
+            self._destination = scheduler
         self.server = server
         self.store = store
         self.running = False
@@ -118,6 +143,12 @@ class Broker:
             definition.config, extra="forbid"
         )
         source = factory.build(settings)
+        if (
+            self.embedded
+            and definition.type in self.inline_types
+            and isinstance(source, Feed)
+        ):
+            raise ValueError(WORKER_REQUIRED)
         if not (
             isinstance(source, MCPFeed) or isinstance(source, Feed) and source.polling
         ):
@@ -163,7 +194,9 @@ class Broker:
     @asynccontextmanager
     async def lifespan(self, server: FastMCP) -> AsyncGenerator[dict, None]:
         with self.store.own_timer():
-            if isinstance(self.store, SQLiteStore):
+            if self._destination:
+                self.deployment = DeploymentSync(self._destination)
+            if isinstance(self.store, SQLStore):
                 # Revoke previous registrations before serving, even when restarting
                 # in Dagster mode with fewer trusted declarations or --no-catalog.
                 with self.store.own_timer(suffix=".poll.lock"):
@@ -172,11 +205,24 @@ class Broker:
             self.sources_changed.set()
             self.running, self.stopped = True, False
             try:
-                async with self.timer.lifespan(server), asyncio.TaskGroup() as tasks:
+                async with (
+                    self.timer.lifespan(server),
+                    self.embedded or nullcontext(),
+                    asyncio.TaskGroup() as tasks,
+                ):
                     supervisor = tasks.create_task(self._supervise())
-                    watcher = (
-                        tasks.create_task(watch_polls(self.polls, self.published))
-                        if self.polls
+                    watcher = None
+                    if isinstance(self.polls, SQLiteStore):
+                        watcher = tasks.create_task(
+                            watch_polls(self.polls, self.published)
+                        )
+                    elif isinstance(self.polls, PostgresStore):
+                        watcher = tasks.create_task(
+                            self.polls.watch_polls(self.published)
+                        )
+                    sync = (
+                        tasks.create_task(self.deployment.run())
+                        if self.deployment
                         else None
                     )
                     try:
@@ -185,9 +231,12 @@ class Broker:
                         supervisor.cancel()
                         if watcher:
                             watcher.cancel()
+                        if sync:
+                            sync.cancel()
             finally:
                 self.running, self.stopped = False, True
                 self.checks.clear()
+                self.registrations.clear()
 
     async def _supervise(self) -> None:
         """Reconcile on configuration changes, outside any caller's auth context."""
@@ -249,6 +298,9 @@ class Broker:
                             for f, s in running.values()
                             if isinstance(s, Feed)
                         ]
+                        desired_polls = {
+                            f.id: Registration.of(f, every) for f, every in active
+                        }
                         # A cancelled thread can otherwise commit stale permissions
                         # after a replacement broker has taken the process lock.
                         registration = asyncio.create_task(
@@ -259,6 +311,11 @@ class Broker:
                         except asyncio.CancelledError:
                             await registration
                             raise
+                        if self.embedded and desired_polls != self.registrations:
+                            self.embedded.changed(bool(active))
+                        if self.deployment:
+                            self.deployment.changed(frozenset(desired_polls.values()))
+                        self.registrations = desired_polls
                     except Exception:
                         logger.exception("Cannot register periodic feeds. Retrying.")
                         await asyncio.sleep(1)
@@ -271,7 +328,7 @@ class Broker:
         delay = 1
         while True:
             try:
-                if isinstance(source, Feed) and isinstance(self.store, SQLiteStore):
+                if isinstance(source, Feed) and isinstance(self.store, SQLStore):
                     deadline = await asyncio.to_thread(
                         self.store.inherited_deadline, feed, source.every
                     )

@@ -211,7 +211,9 @@ async def test_mcp_daily_percent_across_restarts(tmp_path, monkeypatch):
 
     def connect():
         return Client(
-            create_server(path, feed_types=[stock_feed_type(reader)]),
+            create_server(
+                path, feed_types=[stock_feed_type(reader)], scheduler="local"
+            ),
             extensions=[EventsClientExtension()],
         )
 
@@ -259,7 +261,9 @@ async def test_price_is_opt_in_and_redacts_reader_failures(tmp_path):
         raise RuntimeError("secret-provider-credential")
 
     price = price_feed_type(reader)
-    server = create_server(tmp_path / "market.db", feed_types=[price])
+    server = create_server(
+        tmp_path / "market.db", feed_types=[price], scheduler="local"
+    )
     async with Client(server) as client:
         available = {tool.name for tool in await client.list_tools()}
         assert "create_price_feed" in available and "create_stock_feed" not in available

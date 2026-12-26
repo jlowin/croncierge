@@ -177,11 +177,14 @@ async def test_mcp_discovery_and_operator_policy(tmp_path, monkeypatch, local):
         with pytest.raises(ValueError):
             prompt_feed_type(ai, pages=bad)
     server = create_server(
-        tmp_path / "prompt.db", feed_types=[prompt_feed_type(ai, pages=PAGES)]
+        tmp_path / "prompt.db",
+        feed_types=[prompt_feed_type(ai, pages=PAGES)],
+        scheduler="local",
     )
     other = create_server(
         tmp_path / "other.db",
         feed_types=[prompt_feed_type(ai, pages={"separate": PAGES["news"]})],
+        scheduler="local",
     )
     async with Client(server) as caller:
         tools = {tool.name: tool for tool in await caller.list_tools()}
@@ -213,7 +216,9 @@ async def test_ungrounded_answer_marks_feed_retrying(tmp_path, local, caplog):
     replies.append(answer(quote="unsupported text"))
     ai = model(generator="local", allow_external=True)
     server = create_server(
-        tmp_path / "retry.db", feed_types=[prompt_feed_type(ai, pages=PAGES)]
+        tmp_path / "retry.db",
+        feed_types=[prompt_feed_type(ai, pages=PAGES)],
+        scheduler="local",
     )
     async with asyncio.timeout(5), Client(server) as host:
         await host.call_tool(

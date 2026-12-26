@@ -519,7 +519,7 @@ async def test_feed_watch_is_scoped_and_uses_real_mcp_push(
         )
 
     monkeypatch.setattr(type(get_feed("github/prefecthq/fastmcp")), "poll", poll)
-    server = create_server(tmp_path / "server.db")
+    server = create_server(tmp_path / "server.db", scheduler="local")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         observed = asyncio.Event()
         log = []
@@ -593,7 +593,7 @@ async def test_private_viewer_stops_listening_without_deleting_a_stale_feed(
         return None
 
     monkeypatch.setattr(PublicFeed, "read", no_upstream)
-    server = create_server(tmp_path / "stale-watch.db")
+    server = create_server(tmp_path / "stale-watch.db", scheduler="local")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         worker = Worker(
             client, client, "unused", tmp_path, lambda *args, **kwargs: None
@@ -734,7 +734,7 @@ async def test_viewer_status_uses_server_checks_without_emitting_events(
         return Batch("baseline")
 
     monkeypatch.setattr(type(get_feed("pypi/fastmcp")), "poll", poll)
-    server = create_server(tmp_path / "checks.db")
+    server = create_server(tmp_path / "checks.db", scheduler="local")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         stages = []
         changed = asyncio.Event()
@@ -796,7 +796,7 @@ async def test_viewer_holds_first_rain_match_until_create_returns(
     received = asyncio.Event()
     observed = asyncio.Event()
     events = []
-    server = create_server(tmp_path / "rain.db")
+    server = create_server(tmp_path / "rain.db", scheduler="local")
     subscribe = viewer_feeds.subscribe_events
 
     # Keep the real MCP stream, and signal when it actually yields the event.
@@ -881,7 +881,7 @@ async def test_viewer_does_not_attach_on_failed_creation(
         return None
 
     monkeypatch.setattr(PublicFeed, "read", silent)
-    server = create_server(tmp_path / "collision.db")
+    server = create_server(tmp_path / "collision.db", scheduler="local")
     async with Client(server, extensions=[EventsClientExtension()]) as client:
         worker = Worker(
             client, client, "unused", tmp_path, lambda *args, **kwargs: None

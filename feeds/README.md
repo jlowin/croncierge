@@ -61,7 +61,7 @@ An external scheduler can call `get_feed("github/astral-sh/uv")` from the `cronc
 
 ## Add a feed
 
-To install a feed with settings you choose, pass the instance to `Croncierge` in `feeds=[...]`. To let clients supply the settings, register a [`FeedType`](../docs/feeds.mdx#offer-a-configurable-type) in `feed_types=[...]`. Croncierge generates the MCP tool from your settings model and uses the feed’s event models to validate callbacks.
+You can try a new source in a single Python file. Start with how you learn about a change.
 
 | Source | What to implement |
 | --- | --- |
@@ -69,6 +69,8 @@ To install a feed with settings you choose, pass the instance to `Croncierge` in
 | An MCP server that supports push | [`MCPFeed.transform(event)`](../docs/feeds.mdx#forward-an-mcp-event). Select the fields to include in a `NamedEvent` or return `None` to skip it. |
 | A service that already receives the change | [Call `publish`](../docs/subscriptions.mdx#publish-from-a-service) on a topic. A CI job or verified webhook handler can do this directly. |
 
-For a new entry, include the source, how to run it, a sample subscription, and what a subscriber will receive. Use a fixture to test the first check and a repeat check. A feed for new items skips existing entries. A condition that already matches should alert once. For a push source, test which fields cross the boundary.
+For a polling source, start with the [Python example](../docs/feeds.mdx#write-a-feed). Export `feeds` for a fixed instance or `feed_types` with a [`FeedType`](../docs/feeds.mdx#offer-a-configurable-type) to let clients choose settings. Load your file with `--feed-module`. Croncierge schedules the checks in [Dagster](../docs/dagster.mdx) and generates an MCP creation tool for each type.
+
+[Contributions are welcome](../CONTRIBUTING.md#contribute-a-feed). Include a sample subscription and [test what happens on the first check](../docs/feeds.mdx#test-a-feed). A feed for new items skips existing entries. A condition that already matches should alert once.
 
 Anyone with access to a self-hosted server can subscribe to its topics. Only publish data that everyone on that server may see. Keep private feeds on a separate, protected server.

@@ -32,6 +32,11 @@ class FeedCheck(BaseModel):
 
     status: Literal["pending", "ok", "retrying"] = "pending"
     last_success_at: AwareDatetime | None = None
+    job: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    trigger: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    location: Literal["starting", "ready", "retrying", "idle"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class FeedUpdate(BaseModel):

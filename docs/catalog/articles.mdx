@@ -50,7 +50,9 @@ Approve the site that publishes the feed when you [start Croncierge](/hosting#st
 uvx croncierge --allow-feed-origin https://blog.github.com
 ```
 
-The flag also enables [web checks](/catalog/web#allow-a-site) on **any path** at that origin. For [Dagster](/catalog/web#check-approved-websites-with-dagster), configure the same origins in Python on both the server and sensor. Croncierge skips links outside approved origins. If articles live on another host, review it before adding a separate flag. Use the direct HTTPS feed URL because Croncierge doesn’t follow redirects.
+The flag also enables [web checks](/catalog/web#allow-a-site) on **any path** at that origin. Croncierge skips links outside approved origins. If articles live on another host, review it before adding a separate flag. Use the direct HTTPS feed URL because Croncierge doesn’t follow redirects.
+
+The server passes approved origins to embedded Dagster. For [external workers](/catalog/web#check-approved-websites-with-dagster), configure the same origins there too.
 
 <Accordion title="Supported formats and limits">
   Use RSS 2.0, Atom, or a flat XML sitemap (`urlset`). Sitemap indexes are unsupported. Each entry needs a link. Only absolute URLs that meet the [web origin rules](/catalog/web#allow-a-site) qualify.

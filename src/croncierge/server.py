@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from contextlib import nullcontext
+from copy import copy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
@@ -13,6 +14,9 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import AuthProvider
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue
 
+from ._location import DagsterDeployment
+from ._producers import WORKER_REQUIRED, declarations
+from ._registrations import Registration
 from ._scheduling import CREATE_HELP, EVENT, INSTRUCTIONS, install_tools
 from .broker import Broker
 from .catalog import available_feeds, catalog_id, resolve_source
@@ -112,7 +116,9 @@ def _summary(broker: Broker, feed: Definition) -> FeedSummary:
     )
 
 
-def _schemas(broker: Broker, feed: Definition) -> dict[str, dict[str, Any]]:
+def _schemas(
+    broker: Broker, feed: Definition, root: Producer | None
+) -> dict[str, dict[str, Any]]:
     # Walk each input once, including direct messages on an aggregate.
     feeds = (
         {item.name: item for item in broker.store.list_feeds()} if feed.sources else {}
@@ -128,7 +134,9 @@ def _schemas(broker: Broker, feed: Definition) -> dict[str, dict[str, Any]]:
         if _summary(broker, source).status == "unavailable":
             continue
         for kind, schema in event_schema(
-            source, broker.producer(source), publishable=broker.can_publish(source)
+            source,
+            root if source is feed else broker.producer(source),
+            publishable=broker.can_publish(source),
         ).items():
             if kind in schemas and schemas[kind] != schema:
                 schema = {
@@ -142,16 +150,28 @@ def _schemas(broker: Broker, feed: Definition) -> dict[str, dict[str, Any]]:
 def _details(
     broker: Broker, feed: Definition, now: datetime, *, preview: bool = False
 ) -> FeedDetails:
+    producer = broker.producer(feed) if broker.available(feed) else None
     check = broker.checks.get((feed.id, feed.revision))
-    if broker.polls and not preview and broker.available(feed):
+    if broker.polls and not preview and isinstance(producer, Feed) and producer.polling:
         check = broker.polls.poll_status(feed) or check
+        runtime = broker.embedded or broker.deployment
+        if runtime and not feed.paused:
+            registration = Registration.of(feed, producer.every)
+            registered = broker.registrations.get(feed.id) == registration
+            check = (check or FeedCheck()).model_copy(
+                update={
+                    "job": registration.job,
+                    "trigger": registration.trigger,
+                    "location": runtime.status if registered else "starting",
+                }
+            )
     return FeedDetails(
         **_summary(broker, feed).model_dump(),
         config=feed.config,
         now=now,
         completed_at=feed.completed_at,
         upcoming=feed.clock.preview() if feed.clock else [],
-        events=_schemas(broker, feed),
+        events=_schemas(broker, feed, producer),
         preview=preview,
         check=check.model_copy() if check else None,
         subscription={"name": FEED_EVENT, "arguments": {"feeds": [feed.name]}},
@@ -237,7 +257,11 @@ class Croncierge(FastMCP):
         feeds: Sequence[Producer | Clock] = (),
         feed_types: Sequence[FeedType[Any]] = (),
         catalog: bool = True,
-        scheduler: Literal["local", "dagster"] = "local",
+        scheduler: Literal["local", "embedded", "dagster"]
+        | DagsterDeployment = "embedded",
+        feed_module: str | Path | None = None,
+        feed_origins: Sequence[str] = (),
+        dagster_env: dict[str, str] | None = None,
     ) -> None:
         if webhooks is not None and auth is None:
             raise ValueError("Webhooks require an authenticated server.")
@@ -247,6 +271,32 @@ class Croncierge(FastMCP):
             store = SQLiteStore(
                 database if database is not None else "~/.croncierge/schedules.db"
             )
+        if dagster_env and scheduler != "embedded":
+            raise ValueError("Set the environment on your external Dagster workers.")
+        inline_types = {item.name for item in feed_types}
+        self._module_feeds: set[str] = set()
+        if feed_origins:
+            from .web_feeds import web_feed_types
+
+            feed_types = (*feed_types, *web_feed_types(origins=feed_origins))
+            if scheduler == "embedded":
+                dagster_env = {
+                    **(dagster_env or {}),
+                    "CRONCIERGE_FEED_ORIGINS": ",".join(feed_origins),
+                }
+        if feed_module:
+            feed_module = str(feed_module)
+            if feed_module.endswith(".py"):
+                feed_module = str(Path(feed_module).expanduser().resolve())
+            types, installed = declarations(feed_module)
+            feed_types = (*feed_types, *types)
+            self._module_feeds = {source.name for source in installed}
+            feeds = (*feeds, *(copy(source) for source in installed))
+            if scheduler == "embedded":
+                dagster_env = {
+                    **(dagster_env or {}),
+                    "CRONCIERGE_FEEDS_MODULE": feed_module,
+                }
         self._broker = Broker(
             self,
             store,
@@ -254,6 +304,8 @@ class Croncierge(FastMCP):
             feed_types=feed_types,
             catalog=catalog,
             scheduler=scheduler,
+            dagster_env=dagster_env,
+            inline_types=inline_types,
         )
         instructions = (
             "Use the creation tool for the desired feed and pass its settings directly. "
@@ -329,6 +381,13 @@ class Croncierge(FastMCP):
             for feed, definition in zip(feeds, definitions, strict=True):
                 if isinstance(feed, (Feed, MCPFeed)) and definition.type == "installed":
                     event_schema(definition, feed)
+                    if (
+                        broker.embedded
+                        and isinstance(feed, Feed)
+                        and not definition.public_source
+                        and feed.name not in self._module_feeds
+                    ):
+                        raise ValueError(WORKER_REQUIRED)
             saved = (
                 broker.store.install(definitions, expected_sources=expected_sources)
                 if expected_sources

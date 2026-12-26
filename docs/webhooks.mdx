@@ -19,7 +19,7 @@ uvx croncierge --db ./data/agenda.db --webhook-origin https://hooks.example.org
 
 Replace `https://hooks.example.org` with the receiver's actual origin. Each `--webhook-origin` authorizes an exact HTTPS host and port. Repeat the flag for more origins. Leave off paths and credentials. The receiver must resolve to a publicly routable address. FastMCP checks the destination when it connects.
 
-In this example, keep `data/agenda.db.webhooks/` and the encryption key across restarts. Losing either means clients may need to subscribe again.
+In this example, keep `data/agenda.db.webhooks/` and the encryption key across restarts. Losing either means clients may need to subscribe again. With `--postgres`, set `--webhook-dir` to a persistent directory for this server’s encrypted subscriptions.
 
 ## Verify each request
 

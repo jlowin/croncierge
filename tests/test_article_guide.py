@@ -57,6 +57,7 @@ async def test_articles_guide_push_and_restart(tmp_path, monkeypatch):
         return create_server(
             tmp_path / "articles.db",
             feed_types=web_feeds.web_feed_types(origins=[ORIGIN]),
+            scheduler="local",
         )
 
     async def observe_snapshot(client, previous=None):

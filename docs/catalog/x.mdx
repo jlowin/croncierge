@@ -37,12 +37,11 @@ The feed follows the account ID it found on the first check. If someone else lat
 
 The X API v2 endpoint reference at version 2.175 uses `post.fields` for account timelines. The general guides still show `tweet.fields`. Croncierge sends `post.fields`. Verify that your API access supports this parameter before relying on the feed.
 
-Save this as `x_server.py`. Supply `X_BEARER_TOKEN` only to the server process when using the local scheduler. Keep it out of prompts and feed settings.
+Save this as `x_server.py`. Set `X_BEARER_TOKEN` in the server environment. Keep it out of prompts and feed settings.
 
 ```python x_server.py
 import os
 
-from croncierge import Croncierge
 from croncierge.x_posts import x_feed_type
 
 feed_types = [
@@ -52,12 +51,15 @@ feed_types = [
         max_pages=5,
     )
 ]
-
-if __name__ == "__main__":
-    server = Croncierge("posts.db", feed_types=feed_types)
-    server.run(transport="http", host="127.0.0.1", port=8765)
 ```
 
-From the directory containing the script, run `uv run --no-project --with croncierge python x_server.py`. This example permits only `nasa`. Omitting `allowed_accounts` allows clients to request any public account. Limit [server access](/hosting#protect-access) to people you trust to incur API charges. For [Dagster polling](/dagster#connect-data-sources), supply the same account restrictions and token to the sensor.
+From the directory containing the file, start Croncierge and pass the token to the embedded Dagster workers by name.
+
+```bash
+uvx croncierge --db posts.db \
+  --feed-module ./x_server.py --feed-env X_BEARER_TOKEN
+```
+
+This example permits only `nasa`. Omitting `allowed_accounts` allows clients to request any public account. Limit [server access](/hosting#protect-access) to people you trust to incur API charges. If you [run Dagster separately](/dagster#connect-data-sources), configure the same restrictions and token on the workers instead of using `--feed-env`.
 
 After the first check, each page can contain up to 100 posts. If a check needs more than `max_pages` pages, Croncierge stops making API requests for that feed and publishes no partial results. Increase the limit (1–32) to retry, or create a new feed to start from the latest posts and skip the backlog.
