@@ -6,7 +6,7 @@ description: "Follow new links in an RSS feed, Atom feed, or sitemap."
 ## Follow a publication
 
 <Prompt description="GitHub Blog posts">
-Follow the GitHub Blog at `https://blog.github.com/feed/` and send me the title and link for each new post.
+Subscribe to the GitHub Blog through Croncierge’s article feed at `https://blog.github.com/feed/`. Send me the title and link for each new post.
 </Prompt>
 
 Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent) once the server operator has [enabled the site](#enable-a-site).
@@ -17,7 +17,7 @@ You can [check when Croncierge last read the feed](/catalog#check-a-feed) before
 
 ## Follow one section
 
-To hear only about security posts, ask your agent to limit the GitHub Blog feed to links under `/security/`. Croncierge checks the start of each article’s URL path, so a security story filed under another section won’t match.
+To hear only about security posts, ask your agent to limit Croncierge’s GitHub Blog feed to links under `/security/`. Croncierge checks the start of each article’s URL path, so a security story filed under another section won’t match.
 
 <Accordion title="MCP request and subscription">
   Use [`create_feed`](/reference/tools#create_feed) with the direct feed URL. This example includes every section. For security posts only, set `path_prefix` to `"/security/"`.

@@ -6,7 +6,7 @@ description: "Find out when a new version of a Python package is ready to instal
 ## Subscribe to a package
 
 <Prompt description="FastMCP on PyPI">
-Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
+Subscribe to Croncierge’s PyPI feed for FastMCP. Send me the version number and a link for each new release.
 </Prompt>
 
 Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). For another Python package, use the name you’d give to `pip install`.
@@ -19,7 +19,7 @@ You can [check the feed](/catalog#check-a-feed) before the next release. Ask you
 
 For example, [FastMCP 4.2.0](https://pypi.org/project/fastmcp/4.2.0/) appeared on PyPI about two minutes after the [GitHub release](/catalog/github#release-details). A new feed won’t send that past release.
 
-You can ask for a different interval, such as “Check FastMCP every ten minutes.” To limit alerts, ask “Only notify me about major and minor releases.”
+You can combine a check interval with a filter. For example, “Have Croncierge check FastMCP on PyPI every ten minutes. Subscribe to major and minor releases only.”
 
 <Accordion title="MCP request and subscription">
   This [`create_feed`](/reference/tools#create_feed) example checks FastMCP every ten minutes. Use the public PyPI package name in `package`.

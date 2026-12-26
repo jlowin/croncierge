@@ -314,7 +314,7 @@ const typeLabels = {
   npm: "npm releases",
   incidents: "Service incidents",
   earthquake: "Earthquakes",
-  rain: "Rain forecast (US)",
+  rain: "Weather (US)",
 };
 
 function targetControl(target, field) {

@@ -10,7 +10,7 @@ Use these requests with an agent [connected to Croncierge](/quickstart#connect-y
 ## Check an HTTP status
 
 <Prompt description="GitHub’s status endpoint">
-Check `https://www.githubstatus.com/api/v2/status.json` every two minutes. Tell me if it fails to return HTTP 200 and when it recovers. Include the response code if available.
+Use Croncierge’s uptime feed to check `https://www.githubstatus.com/api/v2/status.json` every two minutes. Alert me if it fails to return HTTP 200 and when it recovers. Include the status code if available.
 </Prompt>
 
 A first response of 200 stays quiet. If the first response is 503, you’ll hear about the failure right away. Further failures stay quiet until the endpoint returns 200 and you get a recovery alert.
@@ -44,7 +44,7 @@ A first response of 200 stays quiet. If the first response is 503, you’ll hear
 ## Compare a JSON field
 
 <Prompt description="GitHub service health">
-Check the status indicator at `https://www.githubstatus.com/api/v2/status.json`. Confirm when GitHub reports normal service, including on the first check. Tell me if that changes.
+Use Croncierge’s JSON feed to check `https://www.githubstatus.com/api/v2/status.json`. Let me know when the status indicator is “none”, even on the first check, and when that changes.
 </Prompt>
 
 GitHub uses `"none"` for normal service. If that’s the first reading, you’ll get a confirmation right away. If the feed starts at `"minor"`, it waits for `"none"`. Once service is normal, you’ll hear when GitHub reports an impact and again when service recovers.
@@ -78,7 +78,7 @@ GitHub uses `"none"` for normal service. If that’s the first reading, you’ll
 ## Add a Statuspage site
 
 <Prompt description="Twilio incidents">
-Check `https://status.twilio.com` every ten minutes. Let me know when Twilio starts investigating an incident and when it marks one resolved. Include a link to the report.
+Use Croncierge’s Statuspage feed to check `https://status.twilio.com` every ten minutes. Send me a link when Twilio starts investigating an incident and when it marks one resolved.
 </Prompt>
 
 Use this for a Statuspage site outside the [built-in list](/catalog/incidents#services). Croncierge skips existing updates on the first check. If Twilio is already investigating a problem, you can still hear when it’s resolved.
@@ -109,7 +109,7 @@ Use this for a Statuspage site outside the [built-in list](/catalog/incidents#se
 
 ## Troubleshoot a check
 
-Ask your agent [when the last check succeeded](/catalog#check-a-feed). A successful HTTP check means Croncierge finished testing the endpoint. The endpoint itself can still be down.
+Ask your agent [when Croncierge last checked the site successfully](/catalog#check-a-feed). A successful HTTP check means Croncierge finished testing the endpoint. The endpoint itself can still be down.
 
 JSON and Statuspage checks require an uncompressed HTTP 200 response. The limit is 256 KiB for JSON and 4 MiB for Statuspage. Failed reads retry without changing the last valid result.
 

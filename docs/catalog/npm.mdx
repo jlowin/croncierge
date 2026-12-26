@@ -6,7 +6,7 @@ description: "Follow new versions of a public npm package, including packages wi
 ## Subscribe to a package
 
 <Prompt description="MCP TypeScript SDK on npm">
-Let me know when @modelcontextprotocol/sdk releases a new version on npm. Include the version, publication date, and link.
+Subscribe to Croncierge’s npm feed for @modelcontextprotocol/sdk. Send me the version, publication date, and link for each new release.
 </Prompt>
 
 Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Use the package name you’d type after `npm install`. Keep the `@modelcontextprotocol/` prefix for this SDK. A package like `typescript` needs only its name.
@@ -19,7 +19,7 @@ To confirm that Croncierge found the package, ask your agent for [the last succe
 
 The [npm registry](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk) lists version 1.1.0 on January 3, 2025. A new feed skips past releases like this one.
 
-You can also ask to hear about major releases only.
+You can also limit your Croncierge subscription to major releases.
 
 <Accordion title="MCP request and subscription">
   Use [`create_feed`](/reference/tools#create_feed) with the full scoped package name. The local feed name must omit the `@` sign.

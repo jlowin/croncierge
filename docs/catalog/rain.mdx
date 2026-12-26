@@ -1,10 +1,10 @@
 ---
-title: "Rain forecasts"
-description: "Get an alert when the chance of rain reaches your threshold for today or tomorrow."
+title: "Weather"
+description: "Follow US forecasts for rain or drizzle today or tomorrow."
 ---
 
 <Prompt description="Rain in Seattle">
-Check tomorrow’s forecast for downtown Seattle every hour. If there’s at least a 50% chance of rain, alert me at most once a day. Include the hour when rain is most likely.
+Use Croncierge’s weather feed to check tomorrow’s forecast for downtown Seattle every hour. If there’s at least a 50% chance of rain, alert me at most once a day. Include the most likely hour.
 </Prompt>
 
 Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Choose a US location covered by the National Weather Service (NWS). Use a public place such as a city center. Croncierge saves the coordinates in the feed settings, where other clients of the same server can see them, and sends them to the NWS.
@@ -19,7 +19,7 @@ The alert includes the local hour when rain is most likely, the percentage, and 
 
 ## Try it in the viewer
 
-In the [event viewer](/inspect#add-a-feed), choose **Add feed** and **Rain forecast (US)**. Name the feed `seattle-rain`. Enter `47.61` for **Latitude** and `-122.33` for **Longitude** to use central Seattle. Leave the defaults and choose **Create feed**.
+In the [event viewer](/inspect#add-a-feed), choose **Add feed** and **Weather (US)**. Name the feed `seattle-rain`. Enter `47.61` for **Latitude** and `-122.33` for **Longitude** to use central Seattle. Leave the defaults and choose **Create feed**.
 
 Look for **Listening** and a **Checked** time. Together they tell you the viewer is subscribed and Croncierge has read the forecast. Select the time to [refresh the status](/inspect#check-a-feed). An incomplete forecast or a location outside NWS coverage can cause **Retrying**.
 

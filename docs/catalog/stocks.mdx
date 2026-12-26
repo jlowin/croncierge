@@ -6,7 +6,7 @@ description: "Follow a US stock’s price or its percentage change from the dail
 Stock alerts require a [market data connection](#connect-a-market-data-source) on your Croncierge server. If your operator has enabled it, give your agent the ticker and the move you care about.
 
 <Prompt description="Microsoft shares">
-Let me know when MSFT is up at least 2% from today’s opening price. Include the opening price, latest trade price, and time of the trade.
+Use Croncierge’s stock feed to alert me when MSFT is up at least 2% from today’s open. Include the opening price, latest trade price, and trade time.
 </Prompt>
 
 Croncierge checks every five minutes by default. If the first eligible trade is already up 2% or more from the open, you’ll get an alert on that check. Otherwise, you’ll hear when a later check finds a qualifying trade. Percentage alerts fire at most once per New York trading date.
@@ -64,4 +64,4 @@ From the directory containing the script, run `uv run --no-project --with cronci
 
 Croncierge skips trades more than 15 minutes old, future trades, and trades from a different New York date. It only uses trades newer than the last one processed. A percentage check also needs an opening price dated that same day. A [successful check](/catalog#check-a-feed) can therefore produce no alert outside market hours.
 
-For [Dagster polling](/dagster#run-optional-feeds), give the sensor the same reader and credentials.
+For [Dagster polling](/dagster#connect-data-sources), give the sensor the same reader and credentials.

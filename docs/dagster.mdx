@@ -80,7 +80,7 @@ On port `8766`, reuse `builds` if you already created it in `checks.db`. Otherwi
 
 For fixed Python feeds, supply matching polling instances through `feeds=` on both sides. The sensor runs `poll` outside the server, so use the supplied cursor to track progress.
 
-## Run optional feeds
+## Connect data sources
 
 For [stock alerts](/catalog/stocks), [product prices](/catalog/prices), or [X posts](/catalog/x), use the same Python definitions on both sides. In the server example, add `scheduler="dagster"` to `Croncierge(...)`. In your code location, import the example’s `feed_types` and pass them to `feed_sensor`.
 

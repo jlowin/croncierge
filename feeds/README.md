@@ -2,7 +2,7 @@
 
 Ask an agent [connected to Croncierge](../docs/quickstart.mdx#connect-your-agent) to follow a package, repository, or service.
 
-> Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
+> Subscribe to Croncierge’s PyPI feed for FastMCP. Send me the version number and a link for each new release.
 
 The first check skips existing versions. On later checks, Croncierge sends each new stable release to subscribers. You can [check when the feed last ran](../docs/catalog.mdx#check-a-feed) before the next release. To try it in a browser, choose [Add feed in the viewer](../docs/inspect.mdx#add-a-feed).
 
@@ -13,13 +13,20 @@ The first check skips existing versions. On later checks, Croncierge sends each 
 | [GitHub releases](../docs/catalog/github.mdx) | `PrefectHQ/fastmcp` | 20 min |
 | [Service incidents](../docs/catalog/incidents.mdx) | GitHub | 2 min |
 | [USGS earthquakes](../docs/catalog/earthquakes.mdx) | Magnitude 4.5 or higher | 2 min |
-| [Rain forecasts](../docs/catalog/rain.mdx) | At least a 50% chance of rain tomorrow in Seattle | 1 hour |
+| [Weather](../docs/catalog/rain.mdx) | Rain or drizzle in Seattle tomorrow, with at least a 50% chance | 1 hour |
+| [New articles](../docs/catalog/articles.mdx) | New posts from an approved RSS feed | 5 min |
+| [Web checks](../docs/catalog/web.mdx) | HTTP status or a JSON field on an approved site | 5 min |
+| [AI page monitoring](../docs/catalog/decisions.mdx) | A question about one approved page, with a decision model | 5 min |
+| [AI prompts](../docs/catalog/decisions.mdx#ask-about-approved-pages) | A model chooses which approved pages to read | 1 hour |
+| [Stock alerts](../docs/catalog/stocks.mdx) | A 2% rise in MSFT, using connected US market data | 5 min |
+| [Product prices](../docs/catalog/prices.mdx) | A price below 50 USD in a connected catalog | 5 min |
+| [X posts](../docs/catalog/x.mdx) | New posts from NASA through the X API | 15 min |
 
 **Service incidents** · `atlassian`, `claude`, `cloudflare`, `discord`, `docker`, `figma`, `github`, `hashicorp`, `netlify`, `npm`, `openai`, `python`, `reddit`, `render`, `supabase`, `vercel`
 
 A rain feed can alert on the first check if the forecast already qualifies. To [catch the first alert](../docs/subscriptions.mdx#catch-the-first-alert), subscribe to the feed name before you create it.
 
-Operators can also enable [article feeds](../docs/catalog/articles.mdx) and [web checks](../docs/catalog/web.mdx) for specific HTTPS origins. [AI page monitoring](../docs/catalog/decisions.mdx) requires a configured model and approved sources. Operators can connect sources for [stock alerts](../docs/catalog/stocks.mdx), [product prices](../docs/catalog/prices.mdx), and [X posts](../docs/catalog/x.mdx) separately.
+Releases, service incidents, earthquakes, and US weather work on a default server. Your agent can use [`list_feed_types`](../docs/reference/tools.mdx#list_feed_types) to see which other sources your operator has enabled.
 
 ## Start a feed
 

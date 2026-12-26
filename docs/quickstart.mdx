@@ -38,16 +38,16 @@ If your agent runs in the cloud, it can’t reach this local address. Connect it
 ## Try a reminder
 
 <Prompt description="One-minute reminder">
-Use Croncierge to remind me in one minute to review the FastMCP build.
+Set a one-minute timer in Croncierge and subscribe to it. When it fires, remind me to review the FastMCP build.
 </Prompt>
 
-Keep the agent connected. You should get a confirmation first, then a reminder when the minute is up. If your app supports only MCP tools, it can set the reminder but won’t receive it automatically. After a minute, ask it to check whether the reminder fired.
+Keep the agent connected. You should get a confirmation first, then a reminder when the minute is up. If your app supports only MCP tools, it can set the reminder but won’t receive it automatically. After a minute, ask it to check Croncierge’s history for the reminder.
 
 For a callback when something changes, [follow a package release](/catalog/pypi) or [choose another feed](/catalog).
 
 ## Checking delivery
 
-Croncierge records a callback when it fires, even if the recipient is offline. Ask your agent to check the [history](/reference/tools#list_events) for that reminder. If it fired but you didn’t receive it, check whether the app subscribed before the deadline and stayed connected.
+Croncierge records a callback when it fires, even if the recipient is offline. Ask your agent to check [Croncierge’s history](/reference/tools#list_events) for that reminder. If it fired but you didn’t receive it, check whether the app subscribed before the deadline and stayed connected.
 
 <Accordion title="Send and receive a callback from the terminal">
   Leave the server running on port `8765`. In a second terminal, start listening for one event.

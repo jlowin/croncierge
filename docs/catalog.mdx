@@ -1,7 +1,7 @@
 ---
 title: "External feeds"
 sidebarTitle: "Overview"
-description: "Follow package releases, service incidents, earthquakes, and US rain forecasts."
+description: "Choose a source, see what it needs, and ask your agent to subscribe."
 ---
 
 import Services from '/snippets/catalog/incidents.mdx'
@@ -9,23 +9,31 @@ import Services from '/snippets/catalog/incidents.mdx'
 A feed can tell you about new items or alert you when a condition is met. To start one, tell an agent [connected to Croncierge](/quickstart#connect-your-agent) what you want to hear about.
 
 <Prompt description="FastMCP on PyPI">
-Let me know when FastMCP releases a new version on PyPI. Include the version number and a link.
+Subscribe to Croncierge’s PyPI feed for FastMCP. Send me the version number and a link for each new release.
 </Prompt>
 
 Croncierge checks PyPI every five minutes by default. The first check records existing versions quietly. When a new stable version appears, Croncierge sends the version number and a link to your subscribed app.
 
-You can also [add a feed in the viewer](/inspect#add-a-feed) and see the updates in your browser without an AI model.
+You can also [add a PyPI feed in the viewer](/inspect#add-a-feed) and see the updates in your browser without an AI model.
 
 ## Choose a source
 
-| To follow | Tell your agent |
+A default server can follow releases, incidents, earthquakes, and weather. For other sources, ask your agent [what your Croncierge server supports](/reference/tools#list_feed_types).
+
+| Source | What you need |
 | --- | --- |
-| [Python packages](/catalog/pypi) | The package name on PyPI, such as `fastmcp` |
-| [npm packages](/catalog/npm) | The package name, including its scope if it has one |
+| [PyPI releases](/catalog/pypi) | The Python package name |
+| [npm releases](/catalog/npm) | The package name, including its scope if it has one |
 | [GitHub releases](/catalog/github) | The repository owner and name |
-| [Service incidents](/catalog/incidents) | The service, such as GitHub or Cloudflare |
+| [Service incidents](/catalog/incidents) | A supported service, such as GitHub or Cloudflare |
 | [USGS earthquakes](/catalog/earthquakes) | A minimum magnitude, such as 4.5 |
-| [Rain forecasts](/catalog/rain) | A US city, today or tomorrow, and a minimum chance of rain |
+| [Weather](/catalog/rain) | A US location and a minimum chance of rain or drizzle today or tomorrow |
+| [New articles](/catalog/articles) | An RSS, Atom, or sitemap URL on an approved site |
+| [Web checks](/catalog/web) | An approved site and an HTTP status, JSON field, or Statuspage incident to follow |
+| [AI page monitoring](/catalog/decisions) | A yes-or-no question about approved pages and a model configured on the server |
+| [Stock alerts](/catalog/stocks) | A ticker and target price or percentage move. The server needs US market data. |
+| [Product prices](/catalog/prices) | A product ID from a connected catalog and a price threshold |
+| [X posts](/catalog/x) | A public username and a server with X API access |
 
 <Accordion title="Supported status pages">
   <Services />
@@ -38,7 +46,7 @@ Feeds for new items skip what’s already there on the first check. A condition 
 You can check that a feed is running before anything changes.
 
 <Prompt description="Check FastMCP">
-Show me when Croncierge last checked FastMCP on PyPI successfully. Confirm whether you’re subscribed to new releases.
+Show me when Croncierge last checked FastMCP on PyPI successfully. Confirm whether you’re subscribed to that feed.
 </Prompt>
 
 In the [viewer](/inspect#check-a-feed), look for **Listening** and a **Checked** time beside the feed.
@@ -65,7 +73,7 @@ If your app supports only MCP tools, it can still create the feed. You won’t g
 Checks start when you add a feed. You can choose a different schedule for each one.
 
 <Prompt description="Two Python packages">
-Check FastMCP on PyPI every ten minutes and Dagster every three days. Let me know when either publishes a new version.
+Set up two PyPI feeds in Croncierge, one for FastMCP every ten minutes and one for Dagster every three days. Subscribe to both and tell me about new releases.
 </Prompt>
 
 Everyone following a feed shares its check interval. To keep a separate schedule for the same source, ask for another feed with a different interval.
@@ -154,9 +162,3 @@ If you’re building an MCP client, [subscribe before creating a feed](/subscrip
 
   The server uses the source ID as the feed name. Use `create_feed` for scoped npm packages or source IDs longer than 96 characters so you can give them a shorter local name. Keep the flags when restarting so installed feeds stay available. Create [rain feeds](/catalog/rain) through MCP or the viewer because they take coordinates. Add `--no-catalog` to disable all six built-in external feed types for clients. [Web checks](/catalog/web#allow-a-site) have their own settings.
 </Accordion>
-
-## Optional feeds
-
-Your server operator can approve sites for [new articles](/catalog/articles) and [web checks](/catalog/web). To [ask a question about page text](/catalog/decisions), your operator also needs to configure a model.
-
-[Stock alerts](/catalog/stocks), [product prices](/catalog/prices), and [X posts](/catalog/x) each need a separate data connection. Your agent can check [which types are available](/reference/tools#list_feed_types) on your server.

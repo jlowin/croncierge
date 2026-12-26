@@ -8,7 +8,7 @@ import Services from '/snippets/catalog/incidents.mdx'
 ## Subscribe to a service
 
 <Prompt description="GitHub incidents">
-Let me know when GitHub posts an incident or updates one. Include the title, current status, and a link to the report.
+Subscribe to Croncierge’s incident feed for GitHub. Send me the title, current status, and report link for each new incident or update.
 </Prompt>
 
 Send this to an agent [connected to Croncierge](/quickstart#connect-your-agent). Croncierge checks GitHub’s status page every two minutes by default. It skips past updates on the first check. If an incident is already underway, you’ll hear about the next update.
@@ -27,7 +27,7 @@ An operator can also [enable another Statuspage site](/catalog/web#add-a-statusp
 
 GitHub marked [Incident with Webhooks](https://www.githubstatus.com/incidents/3frb6d8ttxj6) resolved at 21:00 UTC on December 13, 2026. This is a past update, so a new feed won’t announce it.
 
-One incident can have several updates. If you’re waiting for recovery, ask “Only notify me when GitHub marks an incident resolved.”
+One incident can have several updates. If you’re waiting for recovery, ask “Use Croncierge’s GitHub incident feed to tell me only when an incident is resolved.”
 
 <Accordion title="MCP request and subscription">
   For [`create_feed`](/reference/tools#create_feed), use the part of the source ID after `status/`. For example, `status/github` gives you the service name `github`.

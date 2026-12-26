@@ -10,7 +10,7 @@ If the answer depends on how you interpret the text, your operator can enable ei
 ## Follow an answer
 
 <Prompt description="Publishing packages on npm">
-Check `https://status.npmjs.org/` every ten minutes. Let me know when npm reports an active incident affecting package publishing and when the incident clears.
+Use Croncierge’s AI feed to check `https://status.npmjs.org/` every ten minutes. Let me know if an active incident affects package publishing and when it clears.
 </Prompt>
 
 Croncierge reads the page you specify. It asks a decision model about the text on the first check and again when the text changes.
@@ -46,7 +46,7 @@ If the model finds an active incident on the first check, you’ll get an alert 
 ## Ask about approved pages
 
 <Prompt description="Publishing with provenance">
-Once an hour, check whether npm reports an active incident affecting package publishing with provenance. Alert me if it does and when it clears. Include the source link.
+Use Croncierge’s prompt feed to check hourly for active npm incidents affecting package publishing with provenance. Tell me when an incident starts or clears and include the source link.
 </Prompt>
 
 On December 11, 2026, npm [resolved a publishing delay](https://status.npmjs.org/incidents/mt54q6hdbt5g). The words “publish with provenance” remained on the [status page](https://status.npmjs.org/) for days afterward. Asking about **active** incidents helps distinguish current problems from past ones.
@@ -129,7 +129,7 @@ Keep provider credentials on the server. External inference requires `allow_exte
 
   Each check calls `ai.prompt` with one read-only tool. It allows up to three model turns and two page reads. Set a timeout of at most 30 seconds per check and an output limit of at most 4,096 tokens per model request. Use provider spending controls to cap total costs.
 
-  For [Dagster polling](/dagster#run-optional-feeds), supply the same `feed_types` to the server and sensor.
+  For [Dagster polling](/dagster#connect-data-sources), supply the same `feed_types` to the server and sensor.
 </Accordion>
 
 ## Choose the page

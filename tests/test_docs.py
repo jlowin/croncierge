@@ -217,6 +217,19 @@ def test_documented_event_matches_the_documented_request(tmp_path):
     assert event.data == actual.data.model_dump(mode="json")
 
 
+def test_copyable_prompts_name_croncierge_in_their_body():
+    missing = []
+    for page in sorted(DOCS.rglob("*")):
+        if page.suffix not in {".md", ".mdx"}:
+            continue
+        text = page.read_text()
+        for prompt in re.finditer(r"<Prompt\b[^>]*>(.*?)</Prompt>", text, re.DOTALL):
+            if not re.search(r"\bCroncierge\b", prompt[1]):
+                line = text.count("\n", 0, prompt.start()) + 1
+                missing.append(f"{page.relative_to(DOCS)}:{line}")
+    assert not missing, "Prompt body must name Croncierge: " + ", ".join(missing)
+
+
 def test_docs_list_the_fixed_incident_services():
     snippet = "snippets/catalog/incidents.mdx"
     documented = re.findall(r"`([^`\n]+)`", (DOCS / snippet).read_text())
