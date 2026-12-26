@@ -2,15 +2,16 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Event
+from types import SimpleNamespace
 
 import dagster as dg
 import httpx2
 import pytest
 from fastmcp import Client
 
-from croncierge import Batch, Croncierge, Feed, SQLiteStore
+from croncierge import Batch, Croncierge, Feed, SQLiteStore, _components, _producers
 from croncierge._components import FeedComponent, definitions, snapshot
 from croncierge._producers import worker_store
 from croncierge._registrations import Registration
@@ -149,6 +150,14 @@ def test_schedule_uses_utc_slots_and_preserves_source_backoff(store):
 
 
 def test_initial_read_only_once_and_retry_is_redacted(store, monkeypatch, caplog):
+    now = NOW
+    clock = SimpleNamespace(
+        time=lambda: now.timestamp(), now=lambda tz: now.astimezone(tz)
+    )
+    monkeypatch.setattr(_components, "time", clock)
+    monkeypatch.setattr(_producers, "time", clock)
+    monkeypatch.setattr(_producers, "datetime", clock)
+
     feed = add(store)
     reg = registration(store, feed)
     loaded = definitions(snapshot())
@@ -176,16 +185,18 @@ def test_initial_read_only_once_and_retry_is_redacted(store, monkeypatch, caplog
             .evaluate_tick(context)
             .run_requests
         )
+    next_check = NOW + timedelta(minutes=10)
+    now = next_check - timedelta(seconds=1)
     assert job.execute_in_process().success
     assert calls == [None]
-    with store._transaction(write=True) as db:
-        db.execute("UPDATE feed_polls SET checked=checked-601")
+    now = next_check
     assert not job.execute_in_process(raise_on_error=False).success
     assert calls == [None, "observed"]
     assert "redact-me" not in caplog.text
     status = store.poll_status(feed)
-    assert status and status.status == "retrying" and status.last_success_at
+    assert status and status.status == "retrying" and status.last_success_at == NOW
     assert store.position(feed) == "observed"
+    now += timedelta(minutes=10)
     with dg.build_schedule_context() as context:
         result = loaded.resolve_schedule_def(reg.trigger).evaluate_tick(context)
         assert not result.run_requests
