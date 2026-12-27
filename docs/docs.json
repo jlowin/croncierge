@@ -18,7 +18,8 @@
         "pages": [
           "welcome",
           "quickstart",
-          "inspect"
+          "inspect",
+          "testing"
         ]
       },
       {
