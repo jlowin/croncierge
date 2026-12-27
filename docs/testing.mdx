@@ -1,0 +1,83 @@
+---
+title: "Testing Croncierge"
+description: "Check that an agent wakes up, verify delivery from a running server, and test a feed against a known change."
+---
+
+A clock makes a useful first test because its deadline is predictable. Within a few seconds, you can see whether the server recorded the event, whether a subscriber received it, and whether the agent started another turn. Once that works, you can test a feed without having to guess whether a missing alert means the source stayed quiet or delivery failed.
+
+## Test an agent with fast-agent
+
+[Start fast-agent with Croncierge](/quickstart#test-a-callback-with-fast-agent). The quickstart launches a fresh local server for each session. To test an existing deployment, [check its endpoint directly](#test-a-running-server).
+
+<Prompt description="Compare the scheduled time with the callback">
+Use Croncierge to wake me in 15 seconds. Subscribe to the bell feed, then create a clock named bell. Tell me the deadline and end your turn. When the callback arrives, report the event timestamp and how late it was relative to the deadline.
+</Prompt>
+
+Leave the session open and the prompt idle. The first reply confirms that the agent set the clock. The evidence that the callback worked is a **second turn without any additional input**.
+
+The [event](/reference/event#clock-firing) carries both times. `data.payload.scheduled_for` is the deadline and `timestamp` is when Croncierge recorded the firing. Their difference measures how late the clock fired. Network delivery and model generation add to the time it takes for the reply to appear.
+
+To inspect the event without paying for a model call, use the [quickstart’s no-key instructions](/quickstart#test-a-callback-with-fast-agent). In `passthrough` mode, fast-agent displays the incoming event in a new turn. You supply the subscription and tool call yourself.
+
+## Test a running server
+
+A separate listener makes it possible to close the caller and still observe the callback. Run these commands from a [Croncierge checkout](/hosting#start-a-server) with the HTTP server running. For another deployment, use its MCP URL in both terminals. The commands below assume a local server without authentication.
+
+In the first terminal, subscribe to a fresh feed name.
+
+```bash
+uv run --locked croncierge listen bell-test --once --url http://127.0.0.1:8765/mcp
+```
+
+Wait for **Listening**. A subscription can open before the feed exists. In the second terminal, set the clock.
+
+```bash
+uv run --locked fastmcp call http://127.0.0.1:8765/mcp create_clock \
+  --input-json '{"name":"bell-test","when":"in 8s","note":"Delivery check"}' --json
+```
+
+The caller prints a receipt and exits. The listener should receive a `clock.fired` event with the note `Delivery check` and exit. Compare `structured_content.next_at` in the receipt with `data.payload.scheduled_for` in the event. Both should represent the same instant.
+
+If the listener stays quiet past the deadline, look up the clock’s history.
+
+```bash
+uv run --locked fastmcp call http://127.0.0.1:8765/mcp list_events feed=bell-test
+```
+
+- **The firing appears in history.** The clock worked. Check that the listener used the same server and exact feed name, and that the subscription opened before the firing. A [new subscription](/subscriptions#catch-the-first-alert) starts with future events.
+- **History is empty.** Check the deadline in the receipt and confirm the scheduler was running. For a polling feed, inspect `check.status` with [`get_feed`](/reference/tools#get_feed) to see whether the last check succeeded.
+
+Use a new name in all three commands for each run. Completed clocks remain available while their events are retained.
+
+## Test a custom feed
+
+A feed test needs a change you can trigger on demand. The [Python feed example](/feeds#write-a-feed) watches a directory for Python wheels. Building a wheel changes the directory immediately, so the test controls exactly when the feed has something to report.
+
+### Check the feed logic
+
+Call `await feed.read(cursor)` to run one check directly. The [wheel feed test](/feeds#test-a-feed) supplies file names and modification times in memory. Save `wheels.py` and `test_wheels.py` from that guide in the repository root and run the test.
+
+```bash
+uv run --locked pytest -q test_wheels.py
+```
+
+The most useful assertion concerns what happens when a worker restarts. Read the same changed directory twice with different starting points.
+
+| Cursor supplied to a fresh worker | Expected result |
+| --- | --- |
+| Last cursor saved before the build | The same build appears with the same event key. |
+| Cursor saved after the build | The build produces no further event. |
+
+This checks that a retry can recover a build and that later checks remember it. It takes no scheduler, network connection, or model.
+
+### Check delivery with the FastMCP Client
+
+For an automated test, a FastMCP Client can subscribe to the server and assert the exact payload an agent would receive. Run Croncierge’s [integration test](https://github.com/jlowin/croncierge/blob/main/tests/test_docs.py) from the checkout.
+
+```bash
+uv run --locked pytest -q tests/test_docs.py::test_wheels_guide_emits_a_new_build_after_its_baseline
+```
+
+The test starts an in-process server with the local scheduler. It waits for both the push subscription and the feed’s first checkpoint before creating a file. That ordering matters because the wheel feed treats files present during its first check as existing builds. The test then verifies the feed name, event type and filename.
+
+To include Dagster in the test, [load the feed into a running server](/feeds#write-a-feed), wait for the first successful check, and build a wheel with the listener connected. The same `wheel.built` event should arrive through the HTTP endpoint.
