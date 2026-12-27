@@ -3,7 +3,57 @@ title: "Quickstart"
 description: "See a callback arrive in eight seconds or connect Croncierge to your agent."
 ---
 
-You can try Croncierge in a browser without an AI model or API key. If you prefer to use your own agent, [connect it directly](#connect-your-agent).
+Try a wake-up call [with fast-agent](#test-a-callback-with-fast-agent), [watch it in the browser](#receive-a-callback), or [connect your own agent](#connect-your-agent).
+
+## Test a callback with fast-agent
+
+Open fast-agent with Croncierge connected and send this message.
+
+<Prompt description="15-second wake-up">
+Use Croncierge to wake me in 15 seconds. Subscribe first, set the clock, and end your turn. When the callback arrives, tell me the scheduled and actual firing times.
+</Prompt>
+
+Leave the session open after fast-agent confirms the clock. When the event arrives, it [starts a new turn](https://fast-agent.ai/mcp/events/#waking-an-idle-agent) without another message.
+
+<Accordion title="Start fast-agent with an OpenAI model">
+  Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and export `OPENAI_API_KEY` in your shell. This command uses the existing key. Run it in Bash or Zsh, then send the message above. Model calls can incur charges.
+
+  ```bash
+  (cd "$(mktemp -d)" && \
+    uvx --prerelease allow --with httpx==0.28.1 fast-agent-mcp@0.11.6 --no-update-check go \
+      --model gpt-5.4-mini --mcp-protocol modern \
+      --uvx 'croncierge@0.1.0a1 --stdio --db test.db' \
+      --live-mode scrollback)
+  ```
+</Accordion>
+
+<Accordion title="Verify MCP Events without an API key">
+  Fast-agent’s `passthrough` mode displays the event without calling a model. Run this command in Bash or Zsh with uv installed.
+
+  ```bash
+  (cd "$(mktemp -d)" && \
+    uvx --prerelease allow fast-agent-mcp@0.11.6 --no-update-check go \
+      --model passthrough --mcp-protocol modern \
+      --uvx 'croncierge@0.1.0a1 --stdio --db test.db' \
+      --live-mode scrollback)
+  ```
+
+  At the fast-agent prompt, subscribe to one event from `bell`.
+
+  ```text
+  /events subscribe croncierge feed.event 'feeds=["bell"]' --push --once
+  ```
+
+  Wait for `by push` in the confirmation, then set the clock.
+
+  ```text
+  ***CALL_TOOL croncierge__create_clock {"name":"bell","when":"in 8s","note":"First call"}
+  ```
+
+  Leave the session idle. About eight seconds later, a new turn displays `clock.fired` and `First call`.
+</Accordion>
+
+Both commands keep the database and session files in a temporary directory. Exiting fast-agent stops its local Croncierge server.
 
 ## Receive a callback
 
@@ -20,36 +70,6 @@ uv run --locked croncierge dev demo
 3. After eight seconds, expand **Wake-up received** to find your note. **Saved to inbox** confirms that the worker passed the callback to a second MCP server.
 
 To try a [release feed](/inspect#add-a-feed), choose **Add feed**. Press Ctrl+C in the terminal when you’re done. The temporary server and its feeds disappear when the viewer exits.
-
-## Test a callback with fast-agent
-
-Set an eight-second clock and let fast-agent go idle. When Croncierge pushes the event over MCP, [fast-agent starts a new turn](https://fast-agent.ai/mcp/events/#waking-an-idle-agent). In `passthrough` mode, it echoes the event without calling a language model.
-
-This test needs one terminal and [uv](https://docs.astral.sh/uv/getting-started/installation/). No API key or repository checkout is required. Run the command in Bash or Zsh to keep both the fast-agent session files and the Croncierge database in a temporary directory.
-
-```bash
-(cd "$(mktemp -d)" && \
-  uvx --prerelease allow fast-agent-mcp@0.11.6 --no-update-check go \
-    --model passthrough --mcp-protocol modern \
-    --uvx 'croncierge@0.1.0a1 --stdio --db test.db' \
-    --live-mode scrollback)
-```
-
-At the fast-agent prompt, subscribe to the first event from `bell` before creating the clock.
-
-```text
-/events subscribe croncierge feed.event 'feeds=["bell"]' --push --once
-```
-
-Wait for `by push` in the confirmation. At the same prompt, set the clock.
-
-```text
-***CALL_TOOL croncierge__create_clock {"name":"bell","when":"in 8s","note":"First call"}
-```
-
-After the tool returns, leave the session open without typing anything else. About eight seconds later, a new turn displays `clock.fired` and the note `First call`.
-
-Quitting fast-agent stops the Croncierge stdio server. Rerun the shell command to repeat the test with a fresh database.
 
 ## Connect your agent
 
