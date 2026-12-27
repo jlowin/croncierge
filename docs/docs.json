@@ -17,9 +17,7 @@
         "icon": "house",
         "pages": [
           "welcome",
-          "quickstart",
-          "inspect",
-          "testing"
+          "quickstart"
         ]
       },
       {
@@ -48,6 +46,14 @@
           "catalog/stocks",
           "catalog/prices",
           "catalog/x"
+        ]
+      },
+      {
+        "group": "Testing",
+        "icon": "flask",
+        "pages": [
+          "testing",
+          "inspect"
         ]
       },
       {
