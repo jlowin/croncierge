@@ -18,7 +18,9 @@ def bind(ai: Any, role: str, model: str) -> tuple[Any, Any]:
     if not isinstance(ai, sdk.AI):
         raise TypeError("Pass a Dagster AI client, dagster_ai.AI(...).")
     roles = {role: model} | ({"llm": None} if role == "generator" else {})
-    client = type(ai)(**(ai.model_dump() | roles))
+    # Dumping a cache that is a Dagster resource would leave only its settings.
+    settings = ai.model_dump(exclude={"cache"}) | {"cache": ai.cache}
+    client = type(ai)(**(settings | roles))
     work = ("generate", "prompt") if role == "generator" else ("decide", "decide")
     try:
         adapter = client.route(model, *work)

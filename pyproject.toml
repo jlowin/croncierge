@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = [
     "fastmcp[events]==4.2.11",
     "dagster>=1.13.33,<1.14",
-    "dagster-ai[typesafe]>=0.2.0,<0.3",
+    "dagster-ai[typesafe]>=0.3.0,<0.4",
     "httpx2>=2.18,<3",
     "packaging>=24.2",
     "cronsim>=2.9,<3",
