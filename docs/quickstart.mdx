@@ -3,7 +3,25 @@ title: "Quickstart"
 description: "A running server and a connected agent in five minutes."
 ---
 
-These three steps start a Croncierge server, connect an agent to it, and have the agent set a clock for one minute later. They take two terminals. Without a Claude plan or an API key for a model, a [short demo](#without-an-agent) shows the same clock going off in a terminal.
+The three steps below use two terminals to start a Croncierge server, connect an agent, and set a one-minute clock. You can also try a [short demo without an agent](#without-an-agent).
+
+<Accordion title="Try fast-agent in one terminal" defaultOpen>
+  Instead of starting a separate server, use [uv](https://docs.astral.sh/uv/getting-started/installation/) to run [fast-agent](https://fast-agent.ai/mcp/events/) and Croncierge together.
+
+  ```bash
+  uvx fast-agent-mcp go --uvx 'croncierge --stdio'
+  ```
+
+  If the first connection times out, run `uvx croncierge --help` to finish downloading Croncierge, then try again.
+
+  Use your usual model or choose one that supports tools when prompted. Then send this message:
+
+  <Prompt description="Set a 15-second clock">
+  Use Croncierge to wake yourself in 15 seconds. Subscribe first, set the clock, and end your turn. When the clock fires, tell me when it was scheduled and when it fired.
+  </Prompt>
+
+  Leave the chat open. The event starts a new turn without another prompt. Exiting fast-agent stops the server.
+</Accordion>
 
 <Steps>
   <Step title="Start the server">
@@ -29,10 +47,10 @@ These three steps start a Croncierge server, connect an agent to it, and have th
       </Tab>
       <Tab title="fast-agent">
         ```bash
-        uvx fast-agent-mcp go --url http://127.0.0.1:8765/mcp --model sonnet
+        uvx fast-agent-mcp go --url http://127.0.0.1:8765/mcp
         ```
 
-        [fast-agent](https://fast-agent.ai/mcp/events/) runs in the terminal and works with many models. `sonnet` needs an `ANTHROPIC_API_KEY`. The first run asks whether to install some plugins, and this example works with either answer.
+        [fast-agent](https://fast-agent.ai/mcp/events/) uses your configured model or asks you to choose one. Pick a model that supports tools. The first run asks whether to install some plugins, and this example works with either answer.
 
         Adding `-x` lets the agent read files and run commands on the computer. Most of the examples need that, starting with [code review](/examples/code-review).
       </Tab>
