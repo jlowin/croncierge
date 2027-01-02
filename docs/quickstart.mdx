@@ -3,7 +3,7 @@ title: "Quickstart"
 description: "A running server and a connected agent in five minutes."
 ---
 
-The three steps below use two terminals to start a Croncierge server, connect an agent, and set a one-minute clock. You can also try a [short demo without an agent](#without-an-agent).
+The three steps below use two terminals to start a Croncierge server, connect an agent, and set a one-minute clock. The agent needs a model: Claude Code uses a Claude plan, and fast-agent uses an API key or an account with a model provider. Without one, a [short demo](#without-an-agent) shows the same clock going off in a terminal.
 
 <Accordion title="Try fast-agent in one terminal" defaultOpen>
   Instead of starting a separate server, use [uv](https://docs.astral.sh/uv/getting-started/installation/) to run [fast-agent](https://fast-agent.ai/mcp/events/) and Croncierge together.
@@ -14,13 +14,17 @@ The three steps below use two terminals to start a Croncierge server, connect an
 
   If the first connection times out, run `uvx croncierge --help` to finish downloading Croncierge, then try again.
 
-  Use your usual model or choose one that supports tools when prompted. Then send this message:
+  The first run asks whether to install some plugins, and this example works with either answer. fast-agent then uses your configured model or asks you to choose one. Pick a model that supports tools. The `passthrough` option isn’t a real model and only repeats the prompt.
+
+  This prompt goes to the agent.
 
   <Prompt description="Set a 15-second clock">
   Use Croncierge to wake yourself in 15 seconds. Subscribe first, set the clock, and end your turn. When the clock fires, tell me when it was scheduled and when it fired.
   </Prompt>
 
   Leave the chat open. The event starts a new turn without another prompt. Exiting fast-agent stops the server.
+
+  Exit fast-agent before starting the server in the steps below. Both use the same database, and only one server can use it at a time.
 </Accordion>
 
 <Steps>
