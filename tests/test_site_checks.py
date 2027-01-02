@@ -8,6 +8,7 @@ import sys
 from collections import deque
 from contextlib import aclosing
 from importlib import import_module
+from typing import Any
 
 import httpx2
 import pytest
@@ -1082,6 +1083,24 @@ def test_checks_use_the_operators_limits():
     assert agent.limits == {"max_turns": 50}
     with pytest.raises(ValueError, match="at most every 5m"):
         build("agent", every="1m", **browse)
+
+
+def test_monitors_keep_the_operators_cache():
+    class Cache(import_module("dagster").ConfigurableResource):
+        def get_many(self, scope, keys):
+            return {}
+
+        def set_many(self, scope, entries):
+            pass
+
+    cache = Cache()
+    model = "anthropic:claude-haiku-5-5"
+    ai = import_module("dagster_ai").AI(cache=cache, allow_external=True)
+    decision = check("decision", ai=ai, question="Is it?", model=model)
+    kind = AgentMonitors(ai=ai)._types["agent"]
+    agent: Any = kind.build(kind.config_model(task="Look", model=model))
+    assert decision.ai.cache is cache
+    assert agent.ai.cache is cache
 
 
 def test_external_workers_read_their_limits_from_the_environment(monkeypatch):

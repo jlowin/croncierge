@@ -620,7 +620,7 @@ requires-dist = [
     { name = "cronsim", specifier = ">=2.9,<3" },
     { name = "cryptography", specifier = ">=46" },
     { name = "dagster", specifier = ">=1.13.33,<1.14" },
-    { name = "dagster-ai", extras = ["typesafe"], specifier = ">=0.2.0,<0.3" },
+    { name = "dagster-ai", extras = ["typesafe"], specifier = ">=0.3.0,<0.4" },
     { name = "fastmcp", extras = ["events"], specifier = "==4.2.11" },
     { name = "httpx2", specifier = ">=2.18,<3" },
     { name = "packaging", specifier = ">=24.2" },
@@ -782,7 +782,7 @@ wheels = [
 
 [[package]]
 name = "dagster-ai"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dagster" },
@@ -792,9 +792,9 @@ dependencies = [
     { name = "pydantic-ai-slim", extra = ["anthropic", "openai"] },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/42/e2/53cf063abef0f4c9b3d3d71108e2c89442dd44cac2f90d523c9dd0f0bda7/dagster_ai-0.2.0.tar.gz", hash = "sha256:02418e75998aa8c07ba0776e08ed7c204981c6860cac52ad5c983bc00ad1f425", size = 88607, upload-time = "2026-12-30T04:54:03.93Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/83/70e2d480e766767a5a5182f688644b9ba45ef3faee07b34b9703fa2c53e4/dagster_ai-0.3.0.tar.gz", hash = "sha256:a37fca97168d71b49a2049c048eedc35d3dee04238abed0c325a4a72b67303b8", size = 93242, upload-time = "2027-01-01T19:37:29.111Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/26/c4/fc6e9359bdbfdf7483a3b037148a10401024ab3ff2fb17a97f25855aa452/dagster_ai-0.2.0-py3-none-any.whl", hash = "sha256:1a056a6a27dedab8c7d31f8584a061bb2c3ec2c06af55be12722aff030728711", size = 115270, upload-time = "2026-12-30T04:54:02.8Z" },
+    { url = "https://files.pythonhosted.org/packages/94/fb/92392ffea7a004a00947c924f7cc1ff431cadecbfac4d4a1bd6332cc5266/dagster_ai-0.3.0-py3-none-any.whl", hash = "sha256:3310756dc7b7b2c5d082bf577f40fa00f653afa44166babfdaf918aef1f6e539", size = 121071, upload-time = "2027-01-01T19:37:27.923Z" },
 ]
 
 [package.optional-dependencies]
